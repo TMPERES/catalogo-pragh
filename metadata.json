@@ -1,0 +1,6 @@
+{
+  "name": "PRAGH LOPES Distribuidora — Catálogo Digital de Atacado",
+  "description": "Portal atacadista e catálogo digital da PRAGH LOPES Distribuidora. Venda exclusiva no atacado para lojistas e CNPJ do Litoral Paulista em caixas e fardos fechados.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
