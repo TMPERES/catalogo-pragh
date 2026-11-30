@@ -229,22 +229,34 @@ export default function App() {
     [catalogState.departments, activeDepartment]
   );
 
-  const selectedIds = useMemo(() => {
-    const map: Record<string, boolean> = {};
+  const selectedQuantities = useMemo(() => {
+    const map: Record<string, number> = {};
     cart.forEach((item) => {
-      map[item.product.id] = true;
+      map[item.product.id] = Math.max(1, item.boxes || 1);
     });
     return map;
   }, [cart]);
 
-  const handleAddToCart = (product: Product) => {
+  const handleAddToCart = (product: Product, quantity = 1) => {
+    const validQty = Math.max(1, Math.floor(quantity) || 1);
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === product.id);
       if (existing) {
-        return prev;
+        return prev.map((item) =>
+          item.product.id === product.id ? { ...item, boxes: validQty } : item
+        );
       }
-      return [...prev, { product, boxes: 1 }];
+      return [...prev, { product, boxes: validQty }];
     });
+  };
+
+  const handleUpdateQuantity = (productId: string, quantity: number) => {
+    const validQty = Math.max(1, Math.floor(quantity) || 1);
+    setCart((prev) =>
+      prev.map((item) =>
+        item.product.id === productId ? { ...item, boxes: validQty } : item
+      )
+    );
   };
 
   const handleRemoveItem = (productId: string) => {
@@ -277,9 +289,12 @@ export default function App() {
     setIsInquiryOpen(true);
   };
 
-  const openProductInquiry = (product: Product) => {
+  const openProductInquiry = (product: Product, quantity = 1) => {
+    const validQty = Math.max(1, Math.floor(quantity) || 1);
     setInquirySubject(
-      `Solicito valores no atacado para o item [SKU ${product.sku}] ${product.name}.`
+      `Solicito valores no atacado para ${validQty} ${
+        validQty === 1 ? 'unidade' : 'unidades'
+      } do item [SKU ${product.sku}] ${product.name}.`
     );
     setIsInquiryOpen(true);
   };
@@ -539,7 +554,8 @@ export default function App() {
                     product={product}
                     onAddToCart={handleAddToCart}
                     onOpenDetail={setSelectedProduct}
-                    isSelectedInCart={Boolean(selectedIds[product.id])}
+                    isSelectedInCart={Boolean(selectedQuantities[product.id])}
+                    cartQuantity={selectedQuantities[product.id]}
                   />
                 ))}
               </div>
@@ -591,7 +607,10 @@ export default function App() {
         onAddToCart={handleAddToCart}
         onConsultProductPrice={openProductInquiry}
         isSelectedInCart={
-          selectedProduct ? Boolean(selectedIds[selectedProduct.id]) : false
+          selectedProduct ? Boolean(selectedQuantities[selectedProduct.id]) : false
+        }
+        cartQuantity={
+          selectedProduct ? selectedQuantities[selectedProduct.id] : undefined
         }
       />
 
@@ -600,6 +619,7 @@ export default function App() {
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         items={cart}
+        onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
         onClearCart={handleClearCart}
         storeName={storeName}
@@ -615,7 +635,7 @@ export default function App() {
         onAssignCnpjToSeller={handleAssignCnpjToSeller}
       />
 
-      {/* Direct Support / Price Table Request Modal (Mandatory Store + CNPJ) */}
+      {/* Direct Support / Price Table Request Modal */}
       <WhatsAppInquiryModal
         isOpen={isInquiryOpen}
         onClose={() => setIsInquiryOpen(false)}
@@ -633,7 +653,7 @@ export default function App() {
         subject={inquirySubject}
       />
 
-      {/* Discreet Admin Login Modal (Triggered by @ in Footer or /admin) */}
+      {/* Discreet Admin Login Modal */}
       <AdminLogin
         isOpen={isAdminLoginOpen || (isAdminRoute && !isAdminAuth)}
         expectedPassword={catalogState.settings.adminPassword}

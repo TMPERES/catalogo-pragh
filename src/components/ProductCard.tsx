@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
-import { Package, ShoppingCart } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Minus, Package, Plus, ShoppingCart } from 'lucide-react';
 import { Product } from '../types';
 import { getProductBadge, getProductPackaging } from '../utils/format';
 import { ProductMedia } from './ProductMedia';
 
 interface ProductCardProps {
   product: Product;
-  onAddToCart: (product: Product) => void;
+  onAddToCart: (product: Product, quantity: number) => void;
   onOpenDetail: (product: Product) => void;
   isSelectedInCart: boolean;
+  cartQuantity?: number;
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({
@@ -16,14 +17,54 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onAddToCart,
   onOpenDetail,
   isSelectedInCart,
+  cartQuantity,
 }) => {
-  const [justClicked, setJustClicked] = useState<boolean>(false);
+  const [qtyInput, setQtyInput] = useState<string>(
+    cartQuantity && cartQuantity > 0 ? String(cartQuantity) : '1'
+  );
+  const [justUpdated, setJustUpdated] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (cartQuantity && cartQuantity > 0) {
+      setQtyInput(String(cartQuantity));
+    }
+  }, [cartQuantity]);
+
   const badge = getProductBadge(product);
-  const showSelectedState = isSelectedInCart || justClicked;
+
+  const parsedQty = Math.max(1, parseInt(qtyInput, 10) || 1);
+
+  const handleQtyChange = (raw: string) => {
+    const digitsOnly = raw.replace(/\D/g, '');
+    setQtyInput(digitsOnly);
+    const num = parseInt(digitsOnly, 10);
+    if (isSelectedInCart && num >= 1) {
+      onAddToCart(product, num);
+    }
+  };
+
+  const handleQtyBlur = () => {
+    const valid = Math.max(1, parseInt(qtyInput, 10) || 1);
+    setQtyInput(String(valid));
+    if (isSelectedInCart) {
+      onAddToCart(product, valid);
+    }
+  };
+
+  const stepQty = (delta: number) => {
+    const next = Math.max(1, parsedQty + delta);
+    setQtyInput(String(next));
+    if (isSelectedInCart) {
+      onAddToCart(product, next);
+    }
+  };
 
   const handleAdd = () => {
-    onAddToCart(product);
-    setJustClicked(true);
+    const valid = Math.max(1, parseInt(qtyInput, 10) || 1);
+    setQtyInput(String(valid));
+    onAddToCart(product, valid);
+    setJustUpdated(true);
+    window.setTimeout(() => setJustUpdated(false), 1800);
   };
 
   const badgeStyles: Record<string, string> = {
@@ -71,16 +112,52 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
         </button>
 
-        {/* Closed Packaging Highlight + Consultation Notice */}
-        <div className="px-3.5 pb-3 space-y-2">
+        {/* Closed Packaging Highlight + Quantity Input */}
+        <div className="px-3.5 pb-3 space-y-2.5">
           <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5 text-xs font-bold text-[#0B193C]">
             <Package className="w-4 h-4 text-[#0099D6] shrink-0" />
             <span>{getProductPackaging(product)}</span>
           </div>
 
-          <p className="text-[11px] font-medium text-slate-600 bg-[#F1F5F9] border border-slate-200 rounded-md px-2.5 py-1.5 leading-snug">
-            Consulte a quantidade e valores no atendimento
-          </p>
+          {/* Quantity Selector (Typeable Units) */}
+          <div className="bg-[#F1F5F9] border border-slate-200 rounded-md p-2 flex items-center justify-between gap-2">
+            <label
+              htmlFor={`qty-${product.id}`}
+              className="text-[11px] font-bold text-[#162A63] leading-tight"
+            >
+              Qtd. Unidades:
+            </label>
+
+            <div className="flex items-center bg-white border border-slate-300 rounded-md overflow-hidden">
+              <button
+                type="button"
+                onClick={() => stepQty(-1)}
+                aria-label="Diminuir unidades"
+                className="w-7 h-8 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <input
+                id={`qty-${product.id}`}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={qtyInput}
+                onChange={(e) => handleQtyChange(e.target.value)}
+                onBlur={handleQtyBlur}
+                aria-label={`Quantidade de unidades de ${product.name}`}
+                className="w-12 h-8 text-center font-mono-tabular text-xs font-bold text-[#0B193C] border-x border-slate-200 focus:outline-none focus:bg-sky-50"
+              />
+              <button
+                type="button"
+                onClick={() => stepQty(1)}
+                aria-label="Aumentar unidades"
+                className="w-7 h-8 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -90,13 +167,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           type="button"
           onClick={handleAdd}
           className={`w-full min-h-[44px] px-3 py-2 rounded-md font-semibold text-xs sm:text-[13px] text-white inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0B193C] ${
-            showSelectedState
+            isSelectedInCart
               ? 'bg-[#059669] ring-2 ring-[#10B981]/30'
               : 'bg-[#10B981] hover:bg-[#059669] active:bg-[#047857]'
           }`}
         >
-          {showSelectedState ? (
-            <span>Selecionado na Cotação ✓</span>
+          {isSelectedInCart ? (
+            <span>
+              {justUpdated
+                ? `Atualizado (${parsedQty} un.) ✓`
+                : `Na Cotação (${parsedQty} un.) ✓`}
+            </span>
           ) : (
             <>
               <ShoppingCart className="w-4 h-4 shrink-0" />

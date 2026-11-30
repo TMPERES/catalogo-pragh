@@ -8,6 +8,8 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageCircle,
+  Minus,
+  Plus,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
@@ -22,7 +24,6 @@ import {
 } from '../types';
 import { COASTAL_CITIES } from '../data/catalog';
 import {
-  buildWhatsAppQuoteMessage,
   buildWhatsAppUrl,
   formatCnpjMask,
   formatWhatsAppDisplay,
@@ -40,6 +41,7 @@ interface CartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   items: CartItem[];
+  onUpdateQuantity: (productId: string, quantity: number) => void;
   onRemoveItem: (productId: string) => void;
   onClearCart: () => void;
   storeName: string;
@@ -69,10 +71,51 @@ function openExternalAnchor(url: string): void {
   document.body.removeChild(link);
 }
 
+function formatQuoteMessageWithUnits(params: {
+  storeName: string;
+  cnpj: string;
+  city: CoastalCity | '';
+  items: CartItem[];
+}): string {
+  const totalUnits = params.items.reduce(
+    (sum, item) => sum + Math.max(1, item.boxes || 1),
+    0
+  );
+
+  const lines: string[] = [
+    '*SOLICITAÇÃO DE COTAÇÃO ATACADO — PRAGH LOPES DISTRIBUIDORA*',
+    '',
+    `*Loja / Razão Social:* ${params.storeName.trim()}`,
+    `*CNPJ:* ${formatCnpjMask(params.cnpj)}`,
+    `*Cidade:* ${params.city || 'Litoral Paulista'}`,
+    '',
+    `*ITENS PARA COTAÇÃO (${params.items.length} ${
+      params.items.length === 1 ? 'produto' : 'produtos'
+    } · ${totalUnits} unidades no total):*`,
+  ];
+
+  params.items.forEach(({ product, boxes }, idx) => {
+    const qty = Math.max(1, boxes || 1);
+    lines.push(
+      `${idx + 1}. *[SKU ${product.sku}]* ${product.name} — *Qtd: ${qty} ${
+        qty === 1 ? 'unidade' : 'unidades'
+      }* (${getProductPackaging(product)})`
+    );
+  });
+
+  lines.push(
+    '',
+    'Aguardo retorno com os valores de atacado e condições para fechamento.'
+  );
+
+  return lines.join('\n');
+}
+
 export const CartDrawer: React.FC<CartDrawerProps> = ({
   isOpen,
   onClose,
   items,
+  onUpdateQuantity,
   onRemoveItem,
   onClearCart,
   storeName,
@@ -102,6 +145,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const isFormValid = isStoreValid && isCnpjValid && isCityValid;
   const canSendWhatsApp = items.length > 0 && isFormValid;
 
+  const totalUnits = useMemo(
+    () => items.reduce((acc, item) => acc + Math.max(1, item.boxes || 1), 0),
+    [items]
+  );
+
   const routing = useMemo(
     () =>
       resolveSellerRouting({
@@ -116,7 +164,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   const quoteMessage = useMemo(
     () =>
-      buildWhatsAppQuoteMessage({
+      formatQuoteMessageWithUnits({
         storeName,
         cnpj,
         city,
@@ -181,7 +229,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setIsGeneratingSend(true);
 
     try {
-      // Auto-link unregistered CNPJ to current session seller before dispatch
       if (!routing.isPortfolioProtected && sessionSeller) {
         onAssignCnpjToSeller({
           cnpj,
@@ -298,7 +345,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           </span>
         </div>
 
-        {/* Scrollable Body: Items + Mandatory Store/CNPJ Form */}
+        {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-5">
           {items.length === 0 ? (
             <div className="py-12 text-center space-y-3">
@@ -309,8 +356,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 Sua lista de cotação está vazia
               </p>
               <p className="text-sm text-slate-500 max-w-xs mx-auto">
-                Selecione os produtos no catálogo para solicitar as quantidades
-                por embalagem e valores de atacado no WhatsApp.
+                Selecione os produtos no catálogo e digite a quantidade de
+                unidades desejada para solicitar cotação no WhatsApp.
               </p>
               <button
                 type="button"
@@ -322,7 +369,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </div>
           ) : (
             <>
-              {/* Itemized List */}
+              {/* Itemized List with Editable Units */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -338,54 +385,111 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
 
                 <ul className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white">
-                  {items.map(({ product }) => (
-                    <li key={product.id} className="p-3 flex items-center gap-3">
-                      <div className="w-16 h-14 rounded border border-slate-200 bg-white p-1 shrink-0">
-                        <ProductMedia
-                          product={product}
-                          className="w-full h-full object-contain"
-                        />
-                      </div>
+                  {items.map(({ product, boxes }) => {
+                    const currentQty = Math.max(1, boxes || 1);
+                    return (
+                      <li key={product.id} className="p-3 space-y-2.5">
+                        <div className="flex items-center gap-3">
+                          <div className="w-14 h-14 rounded border border-slate-200 bg-white p-1 shrink-0">
+                            <ProductMedia
+                              product={product}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
 
-                      <div className="flex-1 min-w-0">
-                        <span className="block font-mono-tabular text-[10px] text-slate-500">
-                          SKU {product.sku} · {getProductPackaging(product)}
-                        </span>
-                        <p className="text-xs font-bold text-[#162A63] uppercase leading-snug line-clamp-2">
-                          {product.name}
-                        </p>
-                        <span className="block text-[11px] text-slate-500 mt-1">
-                          Consulte quantidade e valores no atendimento
-                        </span>
-                      </div>
+                          <div className="flex-1 min-w-0">
+                            <span className="block font-mono-tabular text-[10px] text-slate-500">
+                              SKU {product.sku} · {getProductPackaging(product)}
+                            </span>
+                            <p className="text-xs font-bold text-[#162A63] uppercase leading-snug line-clamp-2">
+                              {product.name}
+                            </p>
+                          </div>
 
-                      <button
-                        type="button"
-                        onClick={() => onRemoveItem(product.id)}
-                        aria-label={`Remover ${product.name}`}
-                        className="p-2 text-slate-400 hover:text-rose-600 rounded transition-colors cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </li>
-                  ))}
+                          <button
+                            type="button"
+                            onClick={() => onRemoveItem(product.id)}
+                            aria-label={`Remover ${product.name}`}
+                            className="p-2 text-slate-400 hover:text-rose-600 rounded transition-colors cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {/* Editable Units Bar inside Cart */}
+                        <div className="flex items-center justify-between bg-[#F1F5F9] border border-slate-200 rounded-md px-3 py-1.5">
+                          <label
+                            htmlFor={`cart-qty-${product.id}`}
+                            className="text-[11px] font-bold text-[#162A63]"
+                          >
+                            Quantidade (Unidades):
+                          </label>
+                          <div className="flex items-center bg-white border border-slate-300 rounded overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateQuantity(
+                                  product.id,
+                                  Math.max(1, currentQty - 1)
+                                )
+                              }
+                              aria-label="Diminuir quantidade"
+                              className="w-7 h-7 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <input
+                              id={`cart-qty-${product.id}`}
+                              type="number"
+                              min={1}
+                              value={currentQty}
+                              onChange={(e) => {
+                                const val = parseInt(e.target.value, 10);
+                                onUpdateQuantity(
+                                  product.id,
+                                  Number.isNaN(val) || val < 1 ? 1 : val
+                                );
+                              }}
+                              className="w-14 h-7 text-center font-mono-tabular text-xs font-bold text-[#0B193C] border-x border-slate-200 focus:outline-none focus:bg-sky-50"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateQuantity(product.id, currentQty + 1)
+                              }
+                              aria-label="Aumentar quantidade"
+                              className="w-7 h-7 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
 
               {/* Quote Summary Box */}
               <div className="p-3.5 rounded-lg bg-[#F1F5F9] border border-slate-200 space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-slate-600">
-                  <span>Produtos na cotação</span>
+                  <span>Produtos diferentes</span>
                   <span className="font-mono-tabular font-bold text-[#162A63]">
                     {items.length} {items.length === 1 ? 'item' : 'itens'}
                   </span>
                 </div>
+                <div className="flex items-center justify-between text-xs text-slate-600">
+                  <span>Total de unidades solicitadas</span>
+                  <span className="font-mono-tabular font-bold text-[#0099D6]">
+                    {totalUnits} {totalUnits === 1 ? 'unidade' : 'unidades'}
+                  </span>
+                </div>
                 <p className="pt-1.5 border-t border-slate-200/80 text-[11px] text-slate-600">
-                  Quantidade por embalagem e valores confirmados no atendimento via CNPJ.
+                  Valores e fechamento por embalagem confirmados no atendimento via CNPJ.
                 </p>
               </div>
 
-              {/* Mandatory Identification Form (Store Name + CNPJ + Coastal City) */}
+              {/* Mandatory Identification Form */}
               <div className="space-y-3 pt-1">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#162A63]">
                   Identificação Obrigatória (Lojista / CNPJ)
@@ -490,7 +594,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           )}
         </div>
 
-        {/* Sticky Drawer Footer with Visual PNG Print + WhatsApp Dispatch */}
+        {/* Sticky Drawer Footer */}
         {items.length > 0 && (
           <div className="p-4 sm:p-5 bg-white border-t border-slate-200 space-y-2.5 shrink-0">
             {attemptedSubmit && !canSendWhatsApp && (

@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FileText,
   MessageCircle,
+  Minus,
   Package,
+  Plus,
   ShoppingCart,
   X,
 } from 'lucide-react';
@@ -14,9 +16,10 @@ interface ProductModalProps {
   product: Product | null;
   departmentLabel: string;
   onClose: () => void;
-  onAddToCart: (product: Product) => void;
-  onConsultProductPrice: (product: Product) => void;
+  onAddToCart: (product: Product, quantity: number) => void;
+  onConsultProductPrice: (product: Product, quantity: number) => void;
   isSelectedInCart: boolean;
+  cartQuantity?: number;
 }
 
 export const ProductModal: React.FC<ProductModalProps> = ({
@@ -26,13 +29,32 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   onAddToCart,
   onConsultProductPrice,
   isSelectedInCart,
+  cartQuantity,
 }) => {
+  const [qtyInput, setQtyInput] = useState<string>('1');
+
+  useEffect(() => {
+    if (product) {
+      setQtyInput(cartQuantity && cartQuantity > 0 ? String(cartQuantity) : '1');
+    }
+  }, [product, cartQuantity]);
+
   if (!product) return null;
 
   const badge = getProductBadge(product);
+  const parsedQty = Math.max(1, parseInt(qtyInput, 10) || 1);
+
+  const handleQtyChange = (raw: string) => {
+    setQtyInput(raw.replace(/\D/g, ''));
+  };
+
+  const handleQtyBlur = () => {
+    setQtyInput(String(Math.max(1, parseInt(qtyInput, 10) || 1)));
+  };
 
   const handleConfirmAdd = () => {
-    onAddToCart(product);
+    const valid = Math.max(1, parseInt(qtyInput, 10) || 1);
+    onAddToCart(product, valid);
     onClose();
   };
 
@@ -71,7 +93,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
           </button>
         </div>
 
-        {/* Responsive Body: Stacked on Mobile (sm), 2 Columns Side-by-Side on Tablet/Desktop (md / lg) */}
+        {/* Responsive Body */}
         <div className="flex-1 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-[minmax(280px,45%)_1fr]">
           {/* Left / Top: Clean Square Product Image */}
           <div className="p-4 sm:p-6 bg-white border-b md:border-b-0 md:border-r border-slate-200 flex items-center justify-center">
@@ -105,8 +127,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 </h2>
               </div>
 
-              {/* Packaging & Consultation Notice Box */}
-              <div className="p-3.5 rounded-lg bg-[#F1F5F9] border border-slate-200 space-y-2">
+              {/* Packaging & Quantity Input Box */}
+              <div className="p-3.5 rounded-lg bg-[#F1F5F9] border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
                     <Package className="w-4 h-4 text-[#0099D6] shrink-0" />
@@ -117,14 +139,45 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   </span>
                 </div>
 
-                <div className="pt-2 border-t border-slate-200/80 text-xs">
-                  <span className="font-semibold text-[#162A63]">
-                    Consulte a quantidade e valores no atendimento (exclusivo para CNPJ)
-                  </span>
+                <div className="pt-2.5 border-t border-slate-200/80 flex items-center justify-between gap-3">
+                  <label
+                    htmlFor="modal-qty-input"
+                    className="text-xs sm:text-sm font-bold text-[#162A63]"
+                  >
+                    Quantidade desejada (Unidades):
+                  </label>
+                  <div className="flex items-center bg-white border border-slate-300 rounded-lg overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setQtyInput(String(Math.max(1, parsedQty - 1)))}
+                      aria-label="Diminuir unidades"
+                      className="w-9 h-9 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      id="modal-qty-input"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={qtyInput}
+                      onChange={(e) => handleQtyChange(e.target.value)}
+                      onBlur={handleQtyBlur}
+                      className="w-16 h-9 text-center font-mono-tabular text-sm font-bold text-[#0B193C] border-x border-slate-200 focus:outline-none focus:bg-sky-50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setQtyInput(String(parsedQty + 1))}
+                      aria-label="Aumentar unidades"
+                      className="w-9 h-9 inline-flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {/* Technical Specifications Block (Preserves Line Breaks & Dividers) */}
+              {/* Technical Specifications Block */}
               <div className="space-y-2 pt-1">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                   <FileText className="w-3.5 h-3.5 text-[#0099D6]" />
@@ -160,26 +213,24 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                     : 'bg-[#10B981] hover:bg-[#059669]'
                 }`}
               >
-                {isSelectedInCart ? (
-                  <span>Selecionado na Cotação ✓</span>
-                ) : (
-                  <>
-                    <ShoppingCart className="w-4 h-4 shrink-0" />
-                    <span>Adicionar à Cotação</span>
-                  </>
-                )}
+                <ShoppingCart className="w-4 h-4 shrink-0" />
+                <span>
+                  {isSelectedInCart
+                    ? `Atualizar na Cotação (${parsedQty} un.) ✓`
+                    : `Adicionar ${parsedQty} ${parsedQty === 1 ? 'unidade' : 'unidades'} à Cotação`}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
                   onClose();
-                  onConsultProductPrice(product);
+                  onConsultProductPrice(product, parsedQty);
                 }}
                 className="w-full min-h-[42px] px-4 py-2 rounded-lg border border-[#162A63] text-[#162A63] hover:bg-[#162A63] hover:text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <MessageCircle className="w-4 h-4 shrink-0" />
-                <span>Consultar Quantidade e Valores no WhatsApp</span>
+                <span>Cotar {parsedQty} un. Direto no WhatsApp</span>
               </button>
             </div>
           </div>

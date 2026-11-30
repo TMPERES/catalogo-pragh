@@ -39,7 +39,7 @@ async function loadProductThumbnail(
     try {
       return await loadImage(rawUrl, !isLocalOrData);
     } catch {
-      // Fallback to vector illustration if external image fails CORS or loading
+      // Fallback to vector illustration
     }
   }
 
@@ -144,6 +144,11 @@ export async function generateQuoteImageBlob(
 ): Promise<Blob> {
   const { items, storeName, cnpj, city, whatsappNumber } = params;
 
+  const totalUnits = items.reduce(
+    (sum, item) => sum + Math.max(1, item.boxes || 1),
+    0
+  );
+
   const [logoImg, itemThumbs] = await Promise.all([
     loadImage('/assets/aistudio/logo_distribuidora_d830dac3.png', false).catch(
       () => null
@@ -206,7 +211,6 @@ export async function generateQuoteImageBlob(
   ctx.fillStyle = '#FACC15';
   ctx.fillRect(0, 0, width, 5);
 
-  // Circular Logo Badge
   const logoCenterX = padX + 54;
   const logoCenterY = headerH / 2 + 1;
   const logoRadius = 48;
@@ -254,8 +258,8 @@ export async function generateQuoteImageBlob(
   });
   ctx.fillText(`Emitido em ${dateLabel}`, titleX, 105);
 
-  // Right Header Selected Items Badge
-  const badgeW = 220;
+  // Right Header Selected Units Badge
+  const badgeW = 230;
   const badgeH = 74;
   const badgeX = width - padX - badgeW;
   const badgeY = 44;
@@ -269,12 +273,12 @@ export async function generateQuoteImageBlob(
   ctx.fillStyle = '#FACC15';
   ctx.font = `700 12px ${fontSans}`;
   ctx.textAlign = 'center';
-  ctx.fillText('ITENS NA COTAÇÃO', badgeX + badgeW / 2, badgeY + 14);
+  ctx.fillText('TOTAL SOLICITADO', badgeX + badgeW / 2, badgeY + 14);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `800 22px ${fontMono}`;
   ctx.fillText(
-    `${items.length} ${items.length === 1 ? 'PRODUTO' : 'PRODUTOS'}`,
+    `${totalUnits} ${totalUnits === 1 ? 'UNIDADE' : 'UNIDADES'}`,
     badgeX + badgeW / 2,
     badgeY + 36
   );
@@ -345,14 +349,15 @@ export async function generateQuoteImageBlob(
   ctx.fillStyle = '#64748B';
   ctx.font = `600 14px ${fontSans}`;
   ctx.textAlign = 'right';
-  ctx.fillText('EMBALAGENS FECHADAS', width - padX, cursorY + 8);
+  ctx.fillText('QUANTIDADE POR PRODUTO', width - padX, cursorY + 8);
   ctx.textAlign = 'left';
 
   cursorY += sectionHeaderH;
 
-  // 4. PRODUCT ROWS WITH THUMBNAILS, SKU, NAME & PACKAGING TYPE
+  // 4. PRODUCT ROWS WITH THUMBNAILS, SKU, NAME & REQUESTED UNITS
   items.forEach((item, index) => {
     const rowY = cursorY + index * (rowH + rowGap);
+    const requestedUnits = Math.max(1, item.boxes || 1);
 
     drawRoundedRect(ctx, padX, rowY, contentW, rowH, 12);
     ctx.fillStyle = '#FFFFFF';
@@ -361,7 +366,6 @@ export async function generateQuoteImageBlob(
     ctx.lineWidth = 1.25;
     ctx.stroke();
 
-    // Thumbnail square box (96x96)
     const thumbSize = 96;
     const thumbX = padX + 16;
     const thumbY = rowY + (rowH - thumbSize) / 2;
@@ -390,14 +394,13 @@ export async function generateQuoteImageBlob(
       ctx.textAlign = 'left';
     }
 
-    // Center Info: SKU pill + Product Name
     const infoX = thumbX + thumbSize + 20;
-    const tagBoxW = 210;
+    const tagBoxW = 215;
     const infoMaxW = contentW - (infoX - padX) - tagBoxW - 24;
 
-    const skuText = `SKU ${item.product.sku}`;
-    ctx.font = `700 14px ${fontMono}`;
-    const skuPillW = ctx.measureText(skuText).width + 20;
+    const skuText = `SKU ${item.product.sku} · ${getProductPackaging(item.product)}`;
+    ctx.font = `700 13px ${fontMono}`;
+    const skuPillW = Math.min(infoMaxW, ctx.measureText(skuText).width + 20);
     drawRoundedRect(ctx, infoX, rowY + 18, skuPillW, 26, 6);
     ctx.fillStyle = '#0B193C';
     ctx.fill();
@@ -405,7 +408,6 @@ export async function generateQuoteImageBlob(
     ctx.fillStyle = '#FACC15';
     ctx.fillText(skuText, infoX + 10, rowY + 24);
 
-    // Product Name (up to 2 lines)
     ctx.fillStyle = '#162A63';
     ctx.font = `800 19px ${fontSans}`;
     const nameLines = wrapTextLines(ctx, item.product.name.toUpperCase(), infoMaxW, 2);
@@ -413,29 +415,29 @@ export async function generateQuoteImageBlob(
       ctx.fillText(line, infoX, rowY + 56 + lineIdx * 26);
     });
 
-    // Right Packaging & Consultation Box
+    // Right Quantity Box
     const tagX = padX + contentW - tagBoxW - 16;
-    const tagY = rowY + 22;
-    const tagH = rowH - 44;
+    const tagY = rowY + 18;
+    const tagH = rowH - 36;
     drawRoundedRect(ctx, tagX, tagY, tagBoxW, tagH, 10);
     ctx.fillStyle = '#F1F5F9';
     ctx.fill();
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#0099D6';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = '#0099D6';
-    ctx.font = `800 15px ${fontSans}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      getProductPackaging(item.product).toUpperCase(),
-      tagX + tagBoxW / 2,
-      tagY + 18
-    );
-
     ctx.fillStyle = '#475569';
-    ctx.font = `600 12px ${fontSans}`;
-    ctx.fillText('Consulte qtd. e valores', tagX + tagBoxW / 2, tagY + 46);
+    ctx.font = `700 12px ${fontSans}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('QUANTIDADE', tagX + tagBoxW / 2, tagY + 14);
+
+    ctx.fillStyle = '#0B193C';
+    ctx.font = `800 22px ${fontMono}`;
+    ctx.fillText(
+      `${requestedUnits} ${requestedUnits === 1 ? 'UN.' : 'UNID.'}`,
+      tagX + tagBoxW / 2,
+      tagY + 40
+    );
     ctx.textAlign = 'left';
   });
 
@@ -452,9 +454,9 @@ export async function generateQuoteImageBlob(
   ctx.fillStyle = '#162A63';
   ctx.font = `800 18px ${fontSans}`;
   ctx.fillText(
-    `TOTAL DE ITENS NA COTAÇÃO: ${items.length} ${
-      items.length === 1 ? 'PRODUTO SELECIONADO' : 'PRODUTOS SELECIONADOS'
-    }`,
+    `RESUMO: ${items.length} ${
+      items.length === 1 ? 'PRODUTO' : 'PRODUTOS'
+    } · TOTAL DE ${totalUnits} ${totalUnits === 1 ? 'UNIDADE' : 'UNIDADES'}`,
     padX + 24,
     cursorY + 22
   );
@@ -462,7 +464,7 @@ export async function generateQuoteImageBlob(
   ctx.fillStyle = '#475569';
   ctx.font = `600 15px ${fontSans}`;
   ctx.fillText(
-    'Consulte a quantidade por embalagem e os valores de atacado no atendimento oficial.',
+    'Consulte os valores unitários e condições de atacado no atendimento oficial.',
     padX + 24,
     cursorY + 56
   );
