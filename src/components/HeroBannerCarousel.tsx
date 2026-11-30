@@ -72,6 +72,7 @@ export const HeroBannerCarousel: React.FC<HeroBannerCarouselProps> = ({
 
   const current = activeBanners[currentIndex] || activeBanners[0];
   const themeStyle = BANNER_THEME_STYLES[current.theme] || BANNER_THEME_STYLES.institutional;
+  const hasCustomImage = Boolean(current.imageUrl && current.imageUrl.trim());
 
   const handlePrev = () => {
     setCurrentIndex((prev) => (prev - 1 + activeBanners.length) % activeBanners.length);
@@ -89,23 +90,22 @@ export const HeroBannerCarousel: React.FC<HeroBannerCarouselProps> = ({
       className="px-3.5 sm:px-5 lg:px-6 pt-3.5 sm:pt-4"
     >
       <div
-        className={`relative rounded-xl overflow-hidden border border-slate-200 shadow-sm min-h-[175px] sm:min-h-[200px] flex items-center ${themeStyle.container}`}
+        className={`relative rounded-xl overflow-hidden border border-slate-200 shadow-sm min-h-[190px] sm:min-h-[230px] lg:min-h-[250px] flex items-center ${
+          hasCustomImage ? 'bg-[#0B193C]' : themeStyle.container
+        }`}
       >
-        {/* Optional Uploaded/URL Background Image with Measured Contrast Scrim */}
-        {current.imageUrl && current.imageUrl.trim() && (
-          <>
-            <img
-              src={current.imageUrl}
-              alt={current.title}
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0B193C]/90 via-[#0B193C]/70 to-[#0B193C]/35" />
-          </>
+        {/* Uploaded/URL Background Image 100% Sharp (No Dark Scrim) */}
+        {hasCustomImage && (
+          <img
+            src={current.imageUrl}
+            alt={current.title}
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover object-top"
+          />
         )}
 
         {/* Geometric Decorative Structural Pattern (when no photo) */}
-        {!current.imageUrl && (
+        {!hasCustomImage && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute right-0 top-0 bottom-0 w-1/2 opacity-15 overflow-hidden"
@@ -120,28 +120,33 @@ export const HeroBannerCarousel: React.FC<HeroBannerCarouselProps> = ({
           <div className="max-w-2xl space-y-2">
             {current.badgeText.trim() && (
               <span
-                className={`inline-block px-2.5 py-1 rounded text-[11px] font-extrabold tracking-wider uppercase shadow-xs ${themeStyle.badge}`}
+                className={`inline-block px-2.5 py-1 rounded text-[11px] font-extrabold tracking-wider uppercase shadow-sm ${themeStyle.badge}`}
               >
                 {current.badgeText}
               </span>
             )}
 
-            <h2 className="font-display text-xl sm:text-2xl lg:text-[28px] font-extrabold text-white tracking-tight leading-tight text-balance">
-              {current.title}
-            </h2>
+            {/* Só renderiza título/subtítulo em texto se NÃO houver imagem personalizada (evita sobrepor arte pronta) */}
+            {!hasCustomImage && (
+              <>
+                <h2 className="font-display text-xl sm:text-2xl lg:text-[28px] font-extrabold text-white tracking-tight leading-tight text-balance">
+                  {current.title}
+                </h2>
 
-            {current.subtitle.trim() && (
-              <p className="text-xs sm:text-sm text-slate-100/90 max-w-xl leading-relaxed">
-                {current.subtitle}
-              </p>
+                {current.subtitle.trim() && (
+                  <p className="text-xs sm:text-sm text-slate-100/90 max-w-xl leading-relaxed">
+                    {current.subtitle}
+                  </p>
+                )}
+              </>
             )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-3 shrink-0 ml-auto">
             <button
               type="button"
               onClick={() => onSelectCategory(current.targetCategoryId || 'all')}
-              className={`min-h-[44px] px-5 py-2.5 rounded-lg font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-sm transition-colors whitespace-nowrap cursor-pointer ${themeStyle.cta}`}
+              className={`min-h-[44px] px-5 py-2.5 rounded-lg font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-colors whitespace-nowrap cursor-pointer ${themeStyle.cta}`}
             >
               <span>{current.ctaText || 'Ver Produtos'}</span>
               <ArrowRight className="w-4 h-4 shrink-0" />
@@ -156,7 +161,7 @@ export const HeroBannerCarousel: React.FC<HeroBannerCarouselProps> = ({
               type="button"
               onClick={handlePrev}
               aria-label="Banner anterior"
-              className="hidden sm:inline-flex absolute left-2 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/35 hover:bg-black/60 text-white items-center justify-center transition-colors cursor-pointer"
+              className="hidden sm:inline-flex absolute left-2 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/70 text-white items-center justify-center transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -164,7 +169,7 @@ export const HeroBannerCarousel: React.FC<HeroBannerCarouselProps> = ({
               type="button"
               onClick={handleNext}
               aria-label="Próximo banner"
-              className="hidden sm:inline-flex absolute right-2 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/35 hover:bg-black/60 text-white items-center justify-center transition-colors cursor-pointer"
+              className="hidden sm:inline-flex absolute right-2 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/45 hover:bg-black/70 text-white items-center justify-center transition-colors cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -179,7 +184,7 @@ export const HeroBannerCarousel: React.FC<HeroBannerCarouselProps> = ({
                   className={`h-1.5 rounded-full transition-all cursor-pointer ${
                     idx === currentIndex
                       ? 'w-6 bg-[#FACC15]'
-                      : 'w-2 bg-white/45 hover:bg-white/75'
+                      : 'w-2 bg-white/55 hover:bg-white/85'
                   }`}
                 />
               ))}
