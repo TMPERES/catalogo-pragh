@@ -155,6 +155,23 @@ export default function App() {
     [catalogState.products]
   );
 
+  // Mapa de subcategorias por departamento pai
+  const subdepartmentsByParent = useMemo(() => {
+    const map: Record<DepartmentId, Department[]> = {};
+    catalogState.departments.forEach((dept) => {
+      if (dept.parentId) {
+        if (!map[dept.parentId]) map[dept.parentId] = [];
+        map[dept.parentId].push(dept);
+      }
+    });
+    return map;
+  }, [catalogState.departments]);
+
+  const rootDepartments = useMemo(
+    () => catalogState.departments.filter((d) => !d.parentId),
+    [catalogState.departments]
+  );
+
   const productCounts = useMemo(() => {
     const counts: Record<DepartmentId, number> = {};
     catalogState.departments.forEach((dept) => {
@@ -173,16 +190,20 @@ export default function App() {
           (p) => p.isNatal || p.department === 'natal'
         ).length;
       } else {
+        const childIds = (subdepartmentsByParent[dept.id] || []).map((c) => c.id);
         counts[dept.id] = visibleProducts.filter(
-          (p) => p.department === dept.id
+          (p) => p.department === dept.id || childIds.includes(p.department)
         ).length;
       }
     });
     return counts;
-  }, [catalogState.departments, visibleProducts]);
+  }, [catalogState.departments, visibleProducts, subdepartmentsByParent]);
 
   const filteredProducts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
+    const activeChildIds = (subdepartmentsByParent[activeDepartment] || []).map(
+      (c) => c.id
+    );
 
     const list = visibleProducts.filter((product) => {
       let matchesDept = true;
@@ -196,7 +217,9 @@ export default function App() {
         matchesDept =
           Boolean(product.isNatal) || product.department === 'natal';
       } else if (activeDepartment !== 'all') {
-        matchesDept = product.department === activeDepartment;
+        matchesDept =
+          product.department === activeDepartment ||
+          activeChildIds.includes(product.department);
       }
 
       if (!matchesDept) return false;
@@ -220,7 +243,7 @@ export default function App() {
     }
 
     return sorted;
-  }, [visibleProducts, activeDepartment, searchQuery, sortBy]);
+  }, [visibleProducts, activeDepartment, searchQuery, sortBy, subdepartmentsByParent]);
 
   const currentDepartmentObj = useMemo(
     () =>
@@ -228,6 +251,21 @@ export default function App() {
       catalogState.departments[0],
     [catalogState.departments, activeDepartment]
   );
+
+  const parentOfCurrentDept = useMemo(() => {
+    if (!currentDepartmentObj?.parentId) return null;
+    return (
+      catalogState.departments.find((d) => d.id === currentDepartmentObj.parentId) ||
+      null
+    );
+  }, [catalogState.departments, currentDepartmentObj]);
+
+  // Subcategorias do grupo ativo (para exibir pílulas rápidas na vitrine)
+  const activeGroupSubcategories = useMemo(() => {
+    const rootId = parentOfCurrentDept ? parentOfCurrentDept.id : currentDepartmentObj?.id;
+    if (!rootId || rootId === 'all') return [];
+    return subdepartmentsByParent[rootId] || [];
+  }, [parentOfCurrentDept, currentDepartmentObj, subdepartmentsByParent]);
 
   const selectedQuantities = useMemo(() => {
     const map: Record<string, number> = {};
@@ -372,8 +410,17 @@ export default function App() {
   }
 
   const selectedProductDeptLabel = selectedProduct
-    ? catalogState.departments.find((d) => d.id === selectedProduct.department)
-        ?.label || ''
+    ? (() => {
+        const dept = catalogState.departments.find(
+          (d) => d.id === selectedProduct.department
+        );
+        if (!dept) return '';
+        if (dept.parentId) {
+          const parent = catalogState.departments.find((d) => d.id === dept.parentId);
+          if (parent) return `${parent.label} / ${dept.label}`;
+        }
+        return dept.label;
+      })()
     : '';
 
   const showHeroBanner = activeDepartment === 'all' && !searchQuery.trim();
@@ -400,8 +447,10 @@ export default function App() {
           role="tablist"
           aria-label="Navegação rápida por categorias"
         >
-          {catalogState.departments.map((dept) => {
-            const isActive = activeDepartment === dept.id;
+          {rootDepartments.map((dept) => {
+            const isActive =
+              activeDepartment === dept.id ||
+              parentOfCurrentDept?.id === dept.id;
             return (
               <button
                 key={dept.id}
@@ -454,7 +503,7 @@ export default function App() {
           >
             <nav
               aria-label="Breadcrumb"
-              className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 min-w-0"
+              className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 min-w-0 flex-wrap"
             >
               <button
                 type="button"
@@ -467,6 +516,20 @@ export default function App() {
                 <Home className="w-3.5 h-3.5" />
                 <span>HOME</span>
               </button>
+
+              {parentOfCurrentDept && (
+                <>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDepartment(parentOfCurrentDept.id)}
+                    className="text-[#162A63] hover:text-[#0099D6] font-bold uppercase transition-colors cursor-pointer"
+                  >
+                    {parentOfCurrentDept.label}
+                  </button>
+                </>
+              )}
+
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span className="text-[#0B193C] font-bold uppercase truncate">
                 {currentDepartmentObj.label}
@@ -496,29 +559,73 @@ export default function App() {
             </div>
           </div>
 
-          {/* Department Title Header */}
-          <div className="px-4 sm:px-6 pt-5 pb-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-            <div>
-              <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#162A63] uppercase tracking-tight">
-                {currentDepartmentObj.label}
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                {currentDepartmentObj.description}
-              </p>
+          {/* Department Title Header + Subcategory Filter Pills */}
+          <div className="px-4 sm:px-6 pt-5 pb-3 border-b border-slate-100 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+              <div>
+                <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#162A63] uppercase tracking-tight">
+                  {currentDepartmentObj.label}
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                  {currentDepartmentObj.description}
+                </p>
+              </div>
+              {searchQuery.trim() && (
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <span>
+                    Busca:{' '}
+                    <strong className="text-[#162A63]">"{searchQuery}"</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-[#0099D6] font-semibold hover:underline cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              )}
             </div>
-            {searchQuery.trim() && (
-              <div className="flex items-center gap-2 text-xs text-slate-600">
-                <span>
-                  Busca:{' '}
-                  <strong className="text-[#162A63]">"{searchQuery}"</strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="text-[#0099D6] font-semibold hover:underline cursor-pointer"
-                >
-                  Limpar
-                </button>
+
+            {/* Pílulas de Subcategorias (exibidas quando a categoria possui subcategorias) */}
+            {activeGroupSubcategories.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap pt-1">
+                {(() => {
+                  const rootDept =
+                    parentOfCurrentDept || currentDepartmentObj;
+                  const isRootSelected = activeDepartment === rootDept.id;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDepartment(rootDept.id)}
+                      className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                        isRootSelected
+                          ? 'bg-[#162A63] text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      Todos em {rootDept.shortLabel} ({productCounts[rootDept.id] ?? 0})
+                    </button>
+                  );
+                })()}
+
+                {activeGroupSubcategories.map((sub) => {
+                  const isSubSelected = activeDepartment === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => handleSelectDepartment(sub.id)}
+                      className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                        isSubSelected
+                          ? 'bg-[#0099D6] text-white'
+                          : 'bg-sky-50 border border-sky-200 text-[#162A63] hover:bg-sky-100'
+                      }`}
+                    >
+                      {sub.shortLabel} ({productCounts[sub.id] ?? 0})
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

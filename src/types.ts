@@ -6,6 +6,7 @@ export interface Department {
   shortLabel: string;
   description: string;
   isSystem?: boolean;
+  parentId?: DepartmentId;
 }
 
 export type PackageType = 'Caixa' | 'Fardo';

@@ -118,10 +118,26 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   departments,
   onSaveProducts,
 }) => {
-  const assignableDepts = useMemo(
-    () => departments.filter((d) => !d.isSystem),
-    [departments]
-  );
+  // Organiza departamentos em árvore (Categoria Pai -> Subcategorias) incluindo Natal, Promoções e Novidades
+  const hierarchicalAssignableDepts = useMemo(() => {
+    const validIds = new Set(departments.map((d) => d.id));
+    const roots = departments.filter(
+      (d) =>
+        d.id !== 'all' &&
+        (!d.parentId || !validIds.has(d.parentId) || d.parentId === d.id)
+    );
+    const list: Array<Department & { isSub?: boolean; parentLabel?: string }> = [];
+
+    roots.forEach((root) => {
+      list.push(root);
+      const children = departments.filter((d) => d.parentId === root.id);
+      children.forEach((child) => {
+        list.push({ ...child, isSub: true, parentLabel: root.shortLabel });
+      });
+    });
+
+    return list;
+  }, [departments]);
 
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('all');
@@ -138,6 +154,16 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     window.setTimeout(() => setSavedToast(''), 2000);
   };
 
+  const getDepartmentDisplayName = (deptId: string): string => {
+    const dept = departments.find((d) => d.id === deptId);
+    if (!dept) return deptId;
+    if (dept.parentId) {
+      const parent = departments.find((d) => d.id === dept.parentId);
+      if (parent) return `${parent.shortLabel} › ${dept.shortLabel}`;
+    }
+    return dept.shortLabel;
+  };
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
@@ -147,8 +173,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         if (!p.isPromo && getProductBadge(p) !== 'PROMOÇÃO') return false;
       } else if (deptFilter === 'natal') {
         if (!p.isNatal && p.department !== 'natal') return false;
-      } else if (deptFilter !== 'all' && p.department !== deptFilter) {
-        return false;
+      } else if (deptFilter !== 'all') {
+        const childIds = departments
+          .filter((d) => d.parentId === deptFilter)
+          .map((d) => d.id);
+        if (p.department !== deptFilter && !childIds.includes(p.department)) {
+          return false;
+        }
       }
 
       if (!q) return true;
@@ -157,7 +188,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         p.sku.toLowerCase().includes(q)
       );
     });
-  }, [products, search, deptFilter]);
+  }, [products, search, deptFilter, departments]);
 
   const handleToggleActive = (productId: string) => {
     const updated = products.map((p) =>
@@ -182,7 +213,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setUploadError('');
     setPasteNotice('');
     setIsCreating(true);
-    setEditingForm(EMPTY_FORM(assignableDepts[0]?.id || 'utilidades-gerais'));
+    const defaultDept =
+      hierarchicalAssignableDepts.find((d) => !d.isSystem)?.id ||
+      hierarchicalAssignableDepts[0]?.id ||
+      'utilidades-gerais';
+    setEditingForm(EMPTY_FORM(defaultDept));
   };
 
   const openEditModal = (product: Product) => {
@@ -276,9 +311,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       department: editingForm.department,
       packageType: editingForm.packageType,
       badge: editingForm.badge,
-      isNew: editingForm.isNew,
-      isPromo: editingForm.isPromo,
-      isNatal: editingForm.isNatal,
+      isNew: editingForm.isNew || editingForm.department === 'novidades',
+      isPromo: editingForm.isPromo || editingForm.department === 'promocoes',
+      isNatal: editingForm.isNatal || editingForm.department === 'natal',
       active: editingForm.active,
       specs:
         editingForm.specs.trim() ||
@@ -325,20 +360,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             className="min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
           >
             <option value="all">Todas as categorias ({products.length})</option>
-            <optgroup label="Vitrines Especiais">
-              <option value="natal">.: NATAL :.</option>
-              <option value="promocoes">.: PROMOÇÕES :.</option>
-              <option value="novidades">.: NOVIDADES :.</option>
-            </optgroup>
-            <optgroup label="Departamentos Principais">
-              {assignableDepts
-                .filter((d) => d.id !== 'natal')
-                .map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.label}
-                  </option>
-                ))}
-            </optgroup>
+            {hierarchicalAssignableDepts.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.isSub ? `   ↳ ${d.label}` : d.label}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -367,7 +393,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             <thead>
               <tr className="bg-[#F1F5F9] border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 <th className="py-3 px-4">Produto</th>
-                <th className="py-3 px-3">Categoria</th>
+                <th className="py-3 px-3">Categoria / Subcategoria</th>
                 <th className="py-3 px-3">Embalagem</th>
                 <th className="py-3 px-3">Vitrines / Selos</th>
                 <th className="py-3 px-4 text-right">Ações</th>
@@ -376,9 +402,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             <tbody className="divide-y divide-slate-200 text-sm">
               {filteredProducts.map((product) => {
                 const isActive = product.active !== false;
-                const deptLabel =
-                  departments.find((d) => d.id === product.department)?.shortLabel ||
-                  product.department;
+                const deptLabel = getDepartmentDisplayName(product.department);
                 const badge = getProductBadge(product);
                 const inNatal = Boolean(product.isNatal) || product.department === 'natal';
                 const inPromo = Boolean(product.isPromo) || badge === 'PROMOÇÃO';
@@ -512,9 +536,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-3">
         {filteredProducts.map((product) => {
           const isActive = product.active !== false;
-          const deptLabel =
-            departments.find((d) => d.id === product.department)?.shortLabel ||
-            product.department;
+          const deptLabel = getDepartmentDisplayName(product.department);
           return (
             <div
               key={product.id}
@@ -633,7 +655,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         Dados Principais e Imagem
                       </h4>
                       <p className="text-[11px] text-slate-500">
-                        Identificação, categoria principal, vitrines especiais e foto quadrada (800×800 px)
+                        Identificação, categoria ou subcategoria, vitrines especiais e foto quadrada (800×800 px)
                       </p>
                     </div>
                   </div>
@@ -747,7 +769,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Categoria Principal *
+                      Categoria / Subcategoria *
                     </label>
                     <select
                       value={editingForm.department}
@@ -759,9 +781,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       }
                       className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
                     >
-                      {assignableDepts.map((d) => (
+                      {hierarchicalAssignableDepts.map((d) => (
                         <option key={d.id} value={d.id}>
-                          {d.label}
+                          {d.isSub ? `   ↳ ${d.label}` : d.label}
                         </option>
                       ))}
                     </select>
@@ -811,7 +833,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                   </div>
                 </div>
 
-                {/* Vitrines Especiais (Sem apagar da categoria principal) */}
+                {/* Vitrines Especiais */}
                 <div className="p-3 rounded-lg bg-white border border-sky-200/80 space-y-2">
                   <div>
                     <span className="block text-xs font-bold text-[#162A63]">
