@@ -7,10 +7,13 @@ import {
   CornerDownRight,
   Edit3,
   FolderPlus,
+  Layers,
+  ListPlus,
   Loader2,
   Package,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +28,117 @@ interface AdminCategoriesTabProps {
   onSaveProducts: (products: Product[]) => void;
 }
 
+const PRESET_DEPARTMENTS_LIST = [
+  'AUTOMOTIVOS',
+  'BRASIL',
+  'BRINQUEDOS E JOGOS',
+  'CAPAS E GUARDA-CHUVA',
+  'CELULARES E INFORMÁTICA',
+  'COMEMORATIVOS E SAZONAL',
+  'CONFECÇÃO',
+  'DECORAÇÃO/ORGANIZAÇÃO',
+  'DIDÁTICOS/EDUCATIVOS',
+  'DIVERSOS',
+  'ELETRICOS/ELETRÔNICOS',
+  'FERRAMENTAS/FERRAGENS',
+  'FITNESS E FISIO',
+  'HIGIENE E BELEZA',
+  'JARDIM / CAÇA E PESCA',
+  'LINHA BEBE',
+  'MELAMINA',
+  'MOCHILAS E ACESSÓRIOS',
+  'PAPELARIA',
+  'PET SHOP',
+  'UD - ART. LIMPEZA',
+  'UD - COPA/COZINHA',
+  'UD - INOX',
+  'UD - MADEIRA',
+  'UD - PORCELANA',
+  'UD - TÉRMICOS',
+  'UD - VIDROS',
+  'VERÃO INFLÁVEIS E PRAIA',
+].join('\n');
+
+interface ParsedBatchItem {
+  label: string;
+  isSub: boolean;
+  parentLabel?: string;
+}
+
+function normalizeKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+function buildSlug(label: string, existingIds: Set<string>): string {
+  const base = label
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+
+  let candidate = base || `cat-${Date.now().toString(36)}`;
+  let counter = 2;
+  while (existingIds.has(candidate)) {
+    candidate = `${base || 'cat'}-${counter}`;
+    counter += 1;
+  }
+  existingIds.add(candidate);
+  return candidate;
+}
+
+function formatShortLabel(upperLabel: string): string {
+  const cleaned = upperLabel.replace(/[.:]/g, '').trim();
+  const withoutUd = cleaned.replace(/^UD\s*[-–]\s*/i, '');
+  return withoutUd
+    .toLowerCase()
+    .replace(/(?:^|\s|\/|-)\S/g, (char) => char.toUpperCase());
+}
+
+function parseBatchCategoriesText(rawText: string): ParsedBatchItem[] {
+  const lines = rawText.split(/\r?\n/);
+  const parsed: ParsedBatchItem[] = [];
+  let currentRootLabel = '';
+
+  for (const rawLine of lines) {
+    if (!rawLine.trim()) continue;
+
+    // Detecta subcategoria por indentação (2+ espaços ou tab) ou prefixo ">", "-", "•", "↳"
+    const hasIndent = /^(?: {2,}|\t)/.test(rawLine);
+    const trimmed = rawLine.trim();
+    const hasSubPrefix = /^(?:>|↳|-|\*|•)\s*/.test(trimmed);
+    const isSub = (hasIndent || hasSubPrefix) && Boolean(currentRootLabel);
+
+    const cleanName = trimmed
+      .replace(/^(?:>|↳|-|\*|•)+\s*/, '')
+      .trim()
+      .toUpperCase();
+
+    if (!cleanName) continue;
+
+    if (isSub) {
+      parsed.push({
+        label: cleanName,
+        isSub: true,
+        parentLabel: currentRootLabel,
+      });
+    } else {
+      currentRootLabel = cleanName;
+      parsed.push({
+        label: cleanName,
+        isSub: false,
+      });
+    }
+  }
+
+  return parsed;
+}
+
 export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
   departments,
   products,
@@ -35,6 +149,10 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
   const [newShortLabel, setNewShortLabel] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newParentId, setNewParentId] = useState<string>('');
+
+  // Estado do cadastro em lote
+  const [isBatchOpen, setIsBatchOpen] = useState(false);
+  const [batchText, setBatchText] = useState('');
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState('');
@@ -54,7 +172,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
-    window.setTimeout(() => setFeedback(''), 2500);
+    window.setTimeout(() => setFeedback(''), 3000);
   };
 
   // Categorias que podem ser "Pai" (todas as categorias raiz, exceto "all")
@@ -79,6 +197,119 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
     return ordered;
   }, [departments]);
+
+  // Prévia em tempo real do bloco colado em lote
+  const batchPreview = useMemo(() => {
+    const items = parseBatchCategoriesText(batchText);
+    const existingRootKeys = new Set(
+      departments
+        .filter((d) => !d.parentId)
+        .map((d) => normalizeKey(d.label))
+    );
+    const existingSubKeys = new Set(
+      departments
+        .filter((d) => Boolean(d.parentId))
+        .map((d) => {
+          const parent = departments.find((p) => p.id === d.parentId);
+          return `${normalizeKey(parent?.label || '')}::${normalizeKey(d.label)}`;
+        })
+    );
+
+    let newRoots = 0;
+    let newSubs = 0;
+    let skipped = 0;
+
+    items.forEach((item) => {
+      if (!item.isSub) {
+        const key = normalizeKey(item.label);
+        if (existingRootKeys.has(key)) {
+          skipped += 1;
+        } else {
+          existingRootKeys.add(key);
+          newRoots += 1;
+        }
+      } else {
+        const subKey = `${normalizeKey(item.parentLabel || '')}::${normalizeKey(item.label)}`;
+        if (existingSubKeys.has(subKey)) {
+          skipped += 1;
+        } else {
+          existingSubKeys.add(subKey);
+          newSubs += 1;
+        }
+      }
+    });
+
+    return { items, newRoots, newSubs, skipped };
+  }, [batchText, departments]);
+
+  const handleImportBatch = () => {
+    const parsedItems = parseBatchCategoriesText(batchText);
+    if (parsedItems.length === 0) return;
+
+    const existingIds = new Set(departments.map((d) => d.id));
+    const rootByNormKey = new Map<string, Department>();
+
+    departments
+      .filter((d) => !d.parentId)
+      .forEach((d) => {
+        rootByNormKey.set(normalizeKey(d.label), d);
+      });
+
+    const existingSubKeys = new Set(
+      departments
+        .filter((d) => Boolean(d.parentId))
+        .map((d) => `${d.parentId}::${normalizeKey(d.label)}`)
+    );
+
+    const createdList: Department[] = [];
+
+    for (const item of parsedItems) {
+      if (!item.isSub) {
+        const norm = normalizeKey(item.label);
+        if (!rootByNormKey.has(norm)) {
+          const newDept: Department = {
+            id: buildSlug(item.label, existingIds),
+            label: item.label,
+            shortLabel: formatShortLabel(item.label),
+            description: `Linha completa de ${formatShortLabel(item.label)} para revenda no atacado.`,
+          };
+          rootByNormKey.set(norm, newDept);
+          createdList.push(newDept);
+        }
+      } else if (item.parentLabel) {
+        const parentNorm = normalizeKey(item.parentLabel);
+        const parentDept = rootByNormKey.get(parentNorm);
+        if (parentDept) {
+          const subKey = `${parentDept.id}::${normalizeKey(item.label)}`;
+          if (!existingSubKeys.has(subKey)) {
+            existingSubKeys.add(subKey);
+            const newSub: Department = {
+              id: buildSlug(`${parentDept.shortLabel}-${item.label}`, existingIds),
+              label: item.label,
+              shortLabel: formatShortLabel(item.label),
+              description: `Subcategoria de ${parentDept.label} — produtos para revenda.`,
+              parentId: parentDept.id,
+            };
+            createdList.push(newSub);
+          }
+        }
+      }
+    }
+
+    if (createdList.length === 0) {
+      showFeedback('Todas as categorias da lista já estavam cadastradas');
+      return;
+    }
+
+    onSaveDepartments([...departments, ...createdList]);
+    setBatchText('');
+    setIsBatchOpen(false);
+    showFeedback(
+      `${createdList.length} ${
+        createdList.length === 1 ? 'item criado' : 'itens criados'
+      } em lote com sucesso!`
+    );
+  };
 
   const isProductInCategory = (product: Product, deptId: string): boolean => {
     if (deptId === 'all') return true;
@@ -182,16 +413,8 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     const cleanLabel = newLabel.trim().toUpperCase();
     if (!cleanLabel) return;
 
-    const slugBase = cleanLabel
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-zA-Z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .toLowerCase();
-
-    const uniqueId = departments.some((d) => d.id === slugBase)
-      ? `${slugBase}-${Date.now().toString(36)}`
-      : slugBase || `cat-${Date.now().toString(36)}`;
+    const existingIds = new Set(departments.map((d) => d.id));
+    const uniqueId = buildSlug(cleanLabel, existingIds);
 
     const parentObj = newParentId
       ? departments.find((d) => d.id === newParentId)
@@ -200,12 +423,12 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     const created: Department = {
       id: uniqueId,
       label: cleanLabel,
-      shortLabel: newShortLabel.trim() || cleanLabel.replace(/[.:]/g, '').trim(),
+      shortLabel: newShortLabel.trim() || formatShortLabel(cleanLabel),
       description:
         newDescription.trim() ||
         (parentObj
-          ? `Subcategoria de ${parentObj.label} — embalagens fechadas para revenda.`
-          : 'Linha especial em caixa fechada selecionada pela PRAGH LOPES Distribuidora.'),
+          ? `Subcategoria de ${parentObj.label} — itens selecionados para revenda.`
+          : 'Linha especial selecionada pela PRAGH LOPES Distribuidora.'),
       parentId: newParentId || undefined,
     };
 
@@ -267,7 +490,6 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       setConfirmDeleteId(id);
       return;
     }
-    // Se apagar uma categoria pai, promove eventuais subcategorias para raiz para não ficarem órfãs
     const nextDepts = departments
       .filter((d) => d.id !== id)
       .map((d) => (d.parentId === id ? { ...d, parentId: undefined } : d));
@@ -301,7 +523,129 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         className="hidden"
       />
 
-      {/* Create Category or Subcategory Form */}
+      {/* Batch Import Categories & Subcategories Panel */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="p-4 sm:px-5 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#0B193C] to-[#162A63] text-white">
+          <div className="flex items-center gap-2.5">
+            <ListPlus className="w-5 h-5 text-[#FACC15] shrink-0" />
+            <div>
+              <h2 className="font-display text-sm font-bold uppercase tracking-wide">
+                Cadastro em Lote de Categorias & Subcategorias
+              </h2>
+              <p className="text-xs text-sky-200">
+                Cole sua lista completa de uma vez ou importe as 28 categorias padrão com 1 clique
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsBatchOpen((prev) => !prev)}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#0099D6] hover:bg-[#0284C7] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Layers className="w-4 h-4" />
+            <span>{isBatchOpen ? 'Fechar Cadastro em Lote' : 'Abrir Cadastro em Lote'}</span>
+          </button>
+        </div>
+
+        {isBatchOpen && (
+          <div className="p-4 sm:p-5 space-y-4 bg-slate-50/70">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-white p-3 rounded-lg border border-slate-200">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                <strong>Regra simples:</strong> Digite cada <strong>Categoria Principal</strong> em uma linha. Para criar <strong>Subcategorias</strong> dentro dela, coloque <code className="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[#162A63] font-bold">&gt;</code> ou 2 espaços antes do nome logo abaixo da categoria pai. Categorias já existentes não são duplicadas.
+              </p>
+              <button
+                type="button"
+                onClick={() => setBatchText(PRESET_DEPARTMENTS_LIST)}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>Carregar Lista das 28 Categorias</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Cole ou digite as categorias e subcategorias:
+                </label>
+                <textarea
+                  rows={11}
+                  value={batchText}
+                  onChange={(e) => setBatchText(e.target.value)}
+                  placeholder={`Exemplo:\nAUTOMOTIVOS\n  > Aromatizantes\n  > Limpeza Automotiva\nBRINQUEDOS E JOGOS\n  > Carrinhos\n  > Bonecas\nUD - ART. LIMPEZA\n  > Vassouras\n  > Rodos e Pás`}
+                  className="w-full p-3 text-xs font-mono leading-relaxed rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                />
+              </div>
+
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-bold text-slate-700">
+                    Prévia da Importação
+                  </span>
+                  {batchPreview.items.length > 0 && (
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      <strong className="text-emerald-700">+{batchPreview.newRoots}</strong> categorias ·{' '}
+                      <strong className="text-[#0099D6]">+{batchPreview.newSubs}</strong> subcategorias
+                      {batchPreview.skipped > 0 && ` · ${batchPreview.skipped} já existem`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 min-h-[210px] max-h-[250px] overflow-y-auto rounded-lg border border-slate-200 bg-white p-3 space-y-1">
+                  {batchPreview.items.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-12">
+                      A prévia aparecerá aqui assim que você colar ou carregar uma lista à esquerda.
+                    </p>
+                  ) : (
+                    batchPreview.items.map((item, idx) => (
+                      <div
+                        key={`${item.label}-${idx}`}
+                        className={`text-xs flex items-center gap-1.5 py-0.5 ${
+                          item.isSub
+                            ? 'pl-5 text-[#0099D6] font-semibold'
+                            : 'text-[#162A63] font-bold'
+                        }`}
+                      >
+                        {item.isSub && <CornerDownRight className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{item.label}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              {batchText.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setBatchText('')}
+                  className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-600 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                >
+                  Limpar Texto
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={batchPreview.newRoots + batchPreview.newSubs === 0}
+                onClick={handleImportBatch}
+                className="min-h-[42px] px-5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-45 text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Check className="w-4 h-4" />
+                <span>
+                  Importar{' '}
+                  {batchPreview.newRoots + batchPreview.newSubs > 0
+                    ? `(${batchPreview.newRoots + batchPreview.newSubs} novos)`
+                    : 'Estrutura'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Create Single Category or Subcategory Form */}
       <form
         onSubmit={handleCreate}
         className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3"
@@ -309,7 +653,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
             <h2 className="font-display text-sm font-bold text-[#162A63] uppercase">
-              Criar Nova Categoria ou Subcategoria
+              Criar Nova Categoria ou Subcategoria Individual
             </h2>
             <p className="text-xs text-slate-500">
               Para criar uma subcategoria (ex.: Vassouras dentro de Art. Limpeza), selecione a Categoria Pai abaixo.
