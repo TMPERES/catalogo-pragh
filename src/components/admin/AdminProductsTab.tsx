@@ -1,12 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   ClipboardPaste,
+  CornerDownRight,
   Edit3,
   Eye,
   EyeOff,
   FolderInput,
+  FolderOpen,
   Image as ImageIcon,
   Layers,
   ListPlus,
@@ -299,6 +303,21 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     return list;
   }, [departments]);
 
+  // Árvore agrupada para o dropdown retrátil de categorias
+  const categoryTree = useMemo(() => {
+    const validIds = new Set(departments.map((d) => d.id));
+    const roots = departments.filter(
+      (d) =>
+        d.id !== 'all' &&
+        (!d.parentId || !validIds.has(d.parentId) || d.parentId === d.id)
+    );
+
+    return roots.map((root) => ({
+      root,
+      children: departments.filter((d) => d.parentId === root.id),
+    }));
+  }, [departments]);
+
   const defaultStandardDept = useMemo(
     () =>
       hierarchicalAssignableDepts.find((d) => !d.isSystem)?.id ||
@@ -309,6 +328,15 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('all');
+
+  // Estados do Seletor Retrátil de Categorias
+  const [isDeptDropdownOpen, setIsDeptDropdownOpen] = useState(false);
+  const [deptDropdownSearch, setDeptDropdownSearch] = useState('');
+  const [expandedFilterParents, setExpandedFilterParents] = useState<
+    Record<string, boolean>
+  >({});
+  const deptDropdownRef = useRef<HTMLDivElement | null>(null);
+
   const [editingForm, setEditingForm] = useState<ProductFormState | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -334,6 +362,33 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     Record<string, Partial<BatchParsedProduct>>
   >({});
 
+  // Fecha o dropdown ao clicar fora
+  useEffect(() => {
+    if (!isDeptDropdownOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        deptDropdownRef.current &&
+        !deptDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsDeptDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isDeptDropdownOpen]);
+
+  // Mantém a categoria pai expandida se uma subcategoria estiver selecionada
+  useEffect(() => {
+    if (deptFilter === 'all') return;
+    const selectedObj = departments.find((d) => d.id === deptFilter);
+    if (selectedObj?.parentId) {
+      setExpandedFilterParents((prev) => ({
+        ...prev,
+        [selectedObj.parentId!]: true,
+      }));
+    }
+  }, [deptFilter, departments]);
+
   const showSavedFeedback = (msg: string) => {
     setSavedToast(msg);
     window.setTimeout(() => setSavedToast(''), 2800);
@@ -344,10 +399,78 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     if (!dept) return deptId;
     if (dept.parentId) {
       const parent = departments.find((d) => d.id === dept.parentId);
-      if (parent) return `${parent.shortLabel} › ${dept.shortLabel}`;
+      if (parent) return `${parent.label} › ${dept.label}`;
     }
-    return dept.shortLabel;
+    return dept.label;
   };
+
+  const countProductsInDept = (deptId: string): number => {
+    if (deptId === 'all') return products.length;
+    if (deptId === 'novidades') {
+      return products.filter(
+        (p) => Boolean(p.isNew) || getProductBadge(p) === 'NOVIDADE'
+      ).length;
+    }
+    if (deptId === 'promocoes') {
+      return products.filter(
+        (p) => Boolean(p.isPromo) || getProductBadge(p) === 'PROMOÇÃO'
+      ).length;
+    }
+    if (deptId === 'natal') {
+      return products.filter(
+        (p) => Boolean(p.isNatal) || p.department === 'natal'
+      ).length;
+    }
+    const childIds = departments
+      .filter((d) => d.parentId === deptId)
+      .map((d) => d.id);
+    return products.filter(
+      (p) => p.department === deptId || childIds.includes(p.department)
+    ).length;
+  };
+
+  const activeFilterMeta = useMemo(() => {
+    if (deptFilter === 'all') return null;
+    const dept = departments.find((d) => d.id === deptFilter);
+    if (!dept) return null;
+    const parent = dept.parentId
+      ? departments.find((d) => d.id === dept.parentId)
+      : undefined;
+    return {
+      dept,
+      parent,
+      count: countProductsInDept(dept.id),
+    };
+  }, [deptFilter, departments, products]);
+
+  const filteredCategoryTree = useMemo(() => {
+    const q = deptDropdownSearch.trim().toLowerCase();
+    if (!q) return categoryTree;
+
+    return categoryTree
+      .map(({ root, children }) => {
+        const rootMatches =
+          root.label.toLowerCase().includes(q) ||
+          root.shortLabel.toLowerCase().includes(q);
+        const matchingChildren = children.filter(
+          (c) =>
+            c.label.toLowerCase().includes(q) ||
+            c.shortLabel.toLowerCase().includes(q)
+        );
+        if (rootMatches) {
+          return { root, children };
+        }
+        if (matchingChildren.length > 0) {
+          return { root, children: matchingChildren, forceExpand: true };
+        }
+        return null;
+      })
+      .filter(Boolean) as Array<{
+      root: Department;
+      children: Department[];
+      forceExpand?: boolean;
+    }>;
+  }, [categoryTree, deptDropdownSearch]);
 
   const existingSkusSet = useMemo(
     () => new Set(products.map((p) => p.sku.trim().toUpperCase())),
@@ -457,7 +580,6 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     });
   }, [products, search, deptFilter, departments]);
 
-  // Controle de seleção em lote
   const selectedSet = useMemo(
     () => new Set(selectedProductIds),
     [selectedProductIds]
@@ -571,7 +693,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setUploadError('');
     setPasteNotice('');
     setIsCreating(true);
-    setEditingForm(EMPTY_FORM(defaultStandardDept));
+    setEditingForm(
+      EMPTY_FORM(deptFilter !== 'all' ? deptFilter : defaultStandardDept)
+    );
   };
 
   const openEditModal = (product: Product) => {
@@ -718,19 +842,271 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               />
             </div>
 
-            <select
-              value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value)}
-              aria-label="Filtrar produtos por categoria"
-              className="min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
-            >
-              <option value="all">Todas as categorias ({products.length})</option>
-              {hierarchicalAssignableDepts.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.isSub ? `   ↳ ${d.label}` : d.label}
-                </option>
-              ))}
-            </select>
+            {/* Seletor Retrátil de Categorias e Subcategorias */}
+            <div ref={deptDropdownRef} className="relative min-w-[270px] sm:max-w-sm">
+              <button
+                type="button"
+                onClick={() => setIsDeptDropdownOpen((prev) => !prev)}
+                aria-expanded={isDeptDropdownOpen}
+                aria-label="Filtrar produtos por categoria"
+                className={`w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                  deptFilter !== 'all'
+                    ? 'bg-[#162A63] border-[#0099D6] text-white font-bold shadow-xs ring-2 ring-[#0099D6]/25'
+                    : 'bg-white border-slate-300 text-slate-700 hover:border-[#0099D6]'
+                }`}
+              >
+                <span className="truncate text-left flex items-center gap-2">
+                  <FolderOpen
+                    className={`w-4 h-4 shrink-0 ${
+                      deptFilter !== 'all' ? 'text-[#FACC15]' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">
+                    {deptFilter === 'all'
+                      ? `Todas as categorias (${products.length})`
+                      : `${getDepartmentDisplayName(deptFilter)} (${filteredProducts.length})`}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 transition-transform ${
+                    isDeptDropdownOpen ? 'rotate-180' : ''
+                  } ${deptFilter !== 'all' ? 'text-sky-200' : 'text-slate-500'}`}
+                />
+              </button>
+
+              {isDeptDropdownOpen && (
+                <div className="absolute left-0 mt-1.5 w-full sm:w-[360px] bg-white border border-slate-300 rounded-xl shadow-2xl z-40 overflow-hidden">
+                  {/* Busca interna no dropdown */}
+                  <div className="p-2.5 bg-slate-50 border-b border-slate-200 space-y-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={deptDropdownSearch}
+                        onChange={(e) => setDeptDropdownSearch(e.target.value)}
+                        placeholder="Filtrar categoria ou subcategoria..."
+                        autoFocus
+                        className="w-full min-h-[34px] pl-8 pr-7 py-1 text-xs rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                      />
+                      {deptDropdownSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setDeptDropdownSearch('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] px-0.5">
+                      <span className="text-slate-500 font-medium">
+                        Toque na seta para expandir subcategorias
+                      </span>
+                      <div className="flex items-center gap-2 font-bold text-[#0099D6]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const allOpen: Record<string, boolean> = {};
+                            categoryTree.forEach(({ root, children }) => {
+                              if (children.length > 0) allOpen[root.id] = true;
+                            });
+                            setExpandedFilterParents(allOpen);
+                          }}
+                          className="hover:underline cursor-pointer"
+                        >
+                          Abrir todas
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedFilterParents({})}
+                          className="hover:underline cursor-pointer"
+                        >
+                          Recolher
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Lista Retrátil */}
+                  <div className="max-h-[360px] overflow-y-auto divide-y divide-slate-100">
+                    {/* Opção Todas as Categorias */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeptFilter('all');
+                        setIsDeptDropdownOpen(false);
+                      }}
+                      className={`w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                        deptFilter === 'all'
+                          ? 'bg-[#162A63] text-white font-bold'
+                          : 'text-slate-700 hover:bg-slate-50 font-semibold'
+                      }`}
+                    >
+                      <span>Todas as categorias ({products.length})</span>
+                      {deptFilter === 'all' && (
+                        <Check className="w-4 h-4 text-[#FACC15]" />
+                      )}
+                    </button>
+
+                    {filteredCategoryTree.map(({ root, children, forceExpand }) => {
+                      const hasChildren = children.length > 0;
+                      const isRootSelected = deptFilter === root.id;
+                      const hasSelectedChild = children.some(
+                        (c) => c.id === deptFilter
+                      );
+                      const isExpanded =
+                        Boolean(expandedFilterParents[root.id]) ||
+                        Boolean(forceExpand) ||
+                        hasSelectedChild;
+                      const rootCount = countProductsInDept(root.id);
+
+                      return (
+                        <div key={root.id} className="bg-white">
+                          <div
+                            className={`flex items-stretch transition-colors ${
+                              isRootSelected
+                                ? 'bg-[#0099D6] text-white font-bold'
+                                : hasSelectedChild
+                                ? 'bg-sky-50/90 text-[#162A63] font-bold'
+                                : 'text-slate-800 hover:bg-slate-50'
+                            }`}
+                          >
+                            {/* Botão de expandir/recolher subcategorias */}
+                            {hasChildren ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedFilterParents((prev) => ({
+                                    ...prev,
+                                    [root.id]: !prev[root.id],
+                                  }));
+                                }}
+                                aria-label={
+                                  isExpanded
+                                    ? `Recolher ${root.label}`
+                                    : `Expandir ${root.label}`
+                                }
+                                className={`px-2.5 flex items-center justify-center border-r cursor-pointer ${
+                                  isRootSelected
+                                    ? 'border-white/20 hover:bg-white/15 text-white'
+                                    : 'border-slate-100 hover:bg-slate-200/70 text-[#162A63]'
+                                }`}
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4" />
+                                )}
+                              </button>
+                            ) : (
+                              <span className="w-3 shrink-0" />
+                            )}
+
+                            {/* Selecionar a Categoria Pai */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeptFilter(root.id);
+                                setIsDeptDropdownOpen(false);
+                              }}
+                              className="flex-1 py-2.5 px-2.5 text-left text-xs flex items-center justify-between gap-2 min-w-0 cursor-pointer"
+                            >
+                              <span className="truncate font-bold">
+                                {root.label}
+                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {hasChildren && (
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                                      isRootSelected
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-slate-100 text-slate-600'
+                                    }`}
+                                  >
+                                    {children.length} sub
+                                  </span>
+                                )}
+                                <span
+                                  className={`font-mono-tabular text-[11px] ${
+                                    isRootSelected
+                                      ? 'text-white'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  ({rootCount})
+                                </span>
+                                {isRootSelected && (
+                                  <Check className="w-3.5 h-3.5 text-white" />
+                                )}
+                              </div>
+                            </button>
+                          </div>
+
+                          {/* Subcategorias expandidas */}
+                          {hasChildren && isExpanded && (
+                            <div className="bg-slate-50/90 border-t border-slate-100 divide-y divide-slate-100">
+                              {children.map((sub) => {
+                                const isSubSelected = deptFilter === sub.id;
+                                const subCount = countProductsInDept(sub.id);
+                                return (
+                                  <button
+                                    key={sub.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setDeptFilter(sub.id);
+                                      setIsDeptDropdownOpen(false);
+                                    }}
+                                    className={`w-full py-2 pl-7 pr-3 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                      isSubSelected
+                                        ? 'bg-[#0099D6] text-white font-bold border-l-4 border-l-[#0B193C]'
+                                        : 'text-slate-700 hover:bg-sky-50 hover:text-[#162A63]'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                      <CornerDownRight
+                                        className={`w-3.5 h-3.5 shrink-0 ${
+                                          isSubSelected
+                                            ? 'text-white'
+                                            : 'text-[#0099D6]'
+                                        }`}
+                                      />
+                                      <span className="truncate">{sub.label}</span>
+                                    </span>
+                                    <span className="flex items-center gap-1.5 shrink-0">
+                                      <span
+                                        className={`font-mono-tabular text-[11px] ${
+                                          isSubSelected
+                                            ? 'text-white'
+                                            : 'text-slate-400'
+                                        }`}
+                                      >
+                                        ({subCount})
+                                      </span>
+                                      {isSubSelected && (
+                                        <Check className="w-3.5 h-3.5 text-white" />
+                                      )}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {filteredCategoryTree.length === 0 && (
+                      <div className="py-6 text-center text-xs text-slate-400">
+                        Nenhuma categoria encontrada.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -760,6 +1136,45 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Faixa de Destaque da Categoria em Trabalho */}
+        {activeFilterMeta && (
+          <div className="rounded-lg bg-gradient-to-r from-[#0B193C] to-[#162A63] text-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 border border-[#0099D6]/40">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2 py-0.5 rounded bg-[#FACC15] text-[#0B193C] font-extrabold text-[10px] uppercase tracking-wider">
+                Trabalhando em
+              </span>
+              {activeFilterMeta.parent && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDeptFilter(activeFilterMeta.parent!.id)}
+                    className="font-semibold text-sky-200 hover:text-white hover:underline cursor-pointer"
+                  >
+                    {activeFilterMeta.parent.label}
+                  </button>
+                  <ChevronRight className="w-3.5 h-3.5 text-sky-300" />
+                </>
+              )}
+              <span className="font-display font-bold text-sm text-white">
+                {activeFilterMeta.dept.label}
+              </span>
+              <span className="font-mono-tabular text-[11px] text-sky-200">
+                ({filteredProducts.length}{' '}
+                {filteredProducts.length === 1 ? 'produto' : 'produtos'})
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setDeptFilter('all')}
+              className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Mostrar Todas</span>
+            </button>
+          </div>
+        )}
 
         {/* Barra de Seleção Rápida */}
         {filteredProducts.length > 0 && (
@@ -797,7 +1212,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         )}
       </div>
 
-      {/* Barra Flutuante / Fixa de Ações em Lote (Mover Categoria, Ativar/Ocultar, Excluir) */}
+      {/* Barra Flutuante / Fixa de Ações em Lote */}
       {selectedProductIds.length > 0 && (
         <div className="sticky top-2 z-30 bg-[#0B193C] text-white border border-[#0099D6] rounded-xl p-3.5 sm:px-5 shadow-xl flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -960,7 +1375,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       )}
                     </td>
                     <td className="py-3 px-3 text-xs font-semibold text-slate-700">
-                      {deptLabel}
+                      <button
+                        type="button"
+                        onClick={() => setDeptFilter(product.department)}
+                        title="Filtrar por esta categoria"
+                        className="text-left hover:text-[#0099D6] hover:underline cursor-pointer"
+                      >
+                        {deptLabel}
+                      </button>
                     </td>
                     <td className="py-3 px-3 text-xs">
                       <div className="flex flex-wrap gap-1">
