@@ -17,6 +17,7 @@ export interface Product {
   id: string;
   sku: string;
   name: string;
+  brand?: string;
   department: string;
   packageType: PackageType;
   badge?: ProductBadge;

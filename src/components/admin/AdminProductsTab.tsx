@@ -7,15 +7,17 @@ import {
   EyeOff,
   Image as ImageIcon,
   Layers,
+  ListPlus,
   Plus,
   Search,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { Department, PackageType, Product, ProductBadge } from '../../types';
-import { getProductBadge, getProductPackaging } from '../../utils/format';
+import { getProductBadge } from '../../utils/format';
 import { resizeImageFile } from '../../services/catalogService';
 import { ProductMedia } from '../ProductMedia';
 
@@ -29,6 +31,7 @@ interface ProductFormState {
   id: string;
   sku: string;
   name: string;
+  brand: string;
   department: string;
   packageType: PackageType;
   badge: ProductBadge;
@@ -41,10 +44,21 @@ interface ProductFormState {
   imageUrl: string;
 }
 
+interface BatchParsedProduct {
+  tempId: string;
+  sku: string;
+  name: string;
+  brand: string;
+  department: string;
+  packageType: PackageType;
+  isDuplicateSku: boolean;
+}
+
 const EMPTY_FORM = (defaultDept: string): ProductFormState => ({
   id: '',
   sku: '',
   name: '',
+  brand: '',
   department: defaultDept,
   packageType: 'Caixa',
   badge: 'NOVIDADE',
@@ -56,6 +70,139 @@ const EMPTY_FORM = (defaultDept: string): ProductFormState => ({
   dimensions: '',
   imageUrl: '',
 });
+
+function normalizeCompare(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+function matchDepartmentByHeader(
+  headerCategoryPart: string,
+  departments: Department[],
+  fallbackDeptId: string
+): string {
+  const target = normalizeCompare(headerCategoryPart);
+  if (!target) return fallbackDeptId;
+
+  const assignable = departments.filter(
+    (d) =>
+      d.id !== 'all' &&
+      d.id !== 'novidades' &&
+      d.id !== 'promocoes' &&
+      d.id !== 'natal'
+  );
+
+  // 1. Correspondência exata no label ou shortLabel
+  const exact = assignable.find(
+    (d) =>
+      normalizeCompare(d.label) === target ||
+      normalizeCompare(d.shortLabel) === target
+  );
+  if (exact) return exact.id;
+
+  // 2. Correspondência parcial (ex: "PILHAS E BATERIAS" dentro de "ELETRICOS / PILHAS E BATERIAS")
+  const partial = assignable.find((d) => {
+    const lbl = normalizeCompare(d.label);
+    const sh = normalizeCompare(d.shortLabel);
+    return (
+      lbl.includes(target) ||
+      target.includes(lbl) ||
+      (sh.length >= 4 && (sh.includes(target) || target.includes(sh)))
+    );
+  });
+  if (partial) return partial.id;
+
+  return fallbackDeptId;
+}
+
+function parseBatchProductsList(
+  rawText: string,
+  departments: Department[],
+  defaultDeptId: string,
+  overrideBrand: string,
+  lockDepartment: boolean,
+  existingSkus: Set<string>
+): BatchParsedProduct[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !/^[-_=*•·\s]+$/.test(l));
+
+  const results: BatchParsedProduct[] = [];
+  let currentBrand = overrideBrand.trim().toUpperCase();
+  let currentDept = defaultDeptId;
+
+  lines.forEach((line, idx) => {
+    // Procura padrão "- REF. 558", "REF: 558", "REF 558", "SKU 558", "CÓD. 558"
+    const refMatch = line.match(
+      /(?:^|[\s\-–|(/])(?:REF\.?|SKU|C[ÓO]D(?:IGO)?\.?)\s*[:\-–]?\s*([A-Za-z0-9._\-\/]+)\s*\)?$/i
+    );
+
+    if (!refMatch) {
+      // Linha de cabeçalho de grupo, ex: "PILHAS E BATERIAS - RAYOVAC"
+      const dashParts = line.split(/\s+[-–]\s+/);
+      if (dashParts.length >= 2) {
+        const catPart = dashParts.slice(0, -1).join(' - ').trim();
+        const brandPart = dashParts[dashParts.length - 1].trim().toUpperCase();
+        if (!overrideBrand.trim()) {
+          currentBrand = brandPart;
+        }
+        if (!lockDepartment) {
+          currentDept = matchDepartmentByHeader(
+            catPart,
+            departments,
+            defaultDeptId
+          );
+        }
+      } else {
+        // Cabeçalho com apenas uma informação (tenta casar categoria ou assume marca)
+        if (!lockDepartment) {
+          const matched = matchDepartmentByHeader(line, departments, '');
+          if (matched) {
+            currentDept = matched;
+          } else if (!overrideBrand.trim()) {
+            currentBrand = line.toUpperCase();
+          }
+        } else if (!overrideBrand.trim()) {
+          currentBrand = line.toUpperCase();
+        }
+      }
+      return;
+    }
+
+    const extractedSku = refMatch[1].toUpperCase();
+    const rawName = line
+      .slice(0, refMatch.index)
+      .replace(/[\s\-–|(/]+$/, '')
+      .trim()
+      .toUpperCase();
+
+    if (!rawName) return;
+
+    const detectedBrand =
+      overrideBrand.trim().toUpperCase() || currentBrand;
+
+    const packageType: PackageType = /\bFARDO\b/i.test(rawName)
+      ? 'Fardo'
+      : 'Caixa';
+
+    results.push({
+      tempId: `batch-${idx}-${extractedSku}`,
+      sku: extractedSku,
+      name: rawName,
+      brand: detectedBrand,
+      department: lockDepartment ? defaultDeptId : currentDept,
+      packageType,
+      isDuplicateSku: existingSkus.has(extractedSku),
+    });
+  });
+
+  return results;
+}
 
 function extractQuickPasteMetadata(pastedText: string): {
   extractedSku: string;
@@ -72,6 +219,20 @@ function extractQuickPasteMetadata(pastedText: string): {
   const headLines = lines.slice(0, 5);
   for (const line of headLines) {
     if (!extractedSku) {
+      const trailingRefMatch = line.match(
+        /[\s\-–|(/](?:REF\.?|SKU|C[ÓO]D\.?)\s*[:\-–]?\s*([A-Za-z0-9._\-\/]+)\s*\)?$/i
+      );
+      if (trailingRefMatch) {
+        extractedSku = trailingRefMatch[1].toUpperCase();
+        if (!extractedName) {
+          extractedName = line
+            .slice(0, trailingRefMatch.index)
+            .replace(/[\s\-–|(/]+$/, '')
+            .trim();
+        }
+        continue;
+      }
+
       const explicitSkuMatch = line.match(
         /^(?:sku|c[óo]d(?:igo)?|ref(?:er[êe]ncia)?)\s*[:\-–]\s*([A-Za-z0-9._\-\/]+)/i
       );
@@ -87,7 +248,9 @@ function extractQuickPasteMetadata(pastedText: string): {
         continue;
       }
 
-      const leadingCodeMatch = line.match(/^([A-Z]{1,4}-\d{2,6})\b(?:\s*[-–|:]\s*(.+))?$/i);
+      const leadingCodeMatch = line.match(
+        /^([A-Z]{1,4}-\d{2,6})\b(?:\s*[-–|:]\s*(.+))?$/i
+      );
       if (leadingCodeMatch) {
         extractedSku = leadingCodeMatch[1].toUpperCase();
         if (leadingCodeMatch[2] && !extractedName) {
@@ -118,7 +281,6 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   departments,
   onSaveProducts,
 }) => {
-  // Organiza departamentos em árvore (Categoria Pai -> Subcategorias) incluindo Natal, Promoções e Novidades
   const hierarchicalAssignableDepts = useMemo(() => {
     const validIds = new Set(departments.map((d) => d.id));
     const roots = departments.filter(
@@ -139,6 +301,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     return list;
   }, [departments]);
 
+  const defaultStandardDept = useMemo(
+    () =>
+      hierarchicalAssignableDepts.find((d) => !d.isSystem)?.id ||
+      hierarchicalAssignableDepts[0]?.id ||
+      'utilidades-gerais',
+    [hierarchicalAssignableDepts]
+  );
+
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState('all');
   const [editingForm, setEditingForm] = useState<ProductFormState | null>(null);
@@ -149,9 +319,21 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [pasteNotice, setPasteNotice] = useState('');
 
+  // Estados do Modal de Cadastro em Lote
+  const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+  const [batchRawText, setBatchRawText] = useState('');
+  const [batchDefaultDept, setBatchDefaultDept] = useState<string>('');
+  const [batchLockDept, setBatchLockDept] = useState<boolean>(false);
+  const [batchOverrideBrand, setBatchOverrideBrand] = useState<string>('');
+  const [batchBadge, setBatchBadge] = useState<ProductBadge>('NOVIDADE');
+  const [batchSkipDuplicates, setBatchSkipDuplicates] = useState<boolean>(true);
+  const [batchEdits, setBatchEdits] = useState<
+    Record<string, Partial<BatchParsedProduct>>
+  >({});
+
   const showSavedFeedback = (msg: string) => {
     setSavedToast(msg);
-    window.setTimeout(() => setSavedToast(''), 2000);
+    window.setTimeout(() => setSavedToast(''), 2500);
   };
 
   const getDepartmentDisplayName = (deptId: string): string => {
@@ -162,6 +344,87 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       if (parent) return `${parent.shortLabel} › ${dept.shortLabel}`;
     }
     return dept.shortLabel;
+  };
+
+  const existingSkusSet = useMemo(
+    () => new Set(products.map((p) => p.sku.trim().toUpperCase())),
+    [products]
+  );
+
+  const batchPreviewItems = useMemo(() => {
+    const baseDept = batchDefaultDept || defaultStandardDept;
+    const parsed = parseBatchProductsList(
+      batchRawText,
+      departments,
+      baseDept,
+      batchOverrideBrand,
+      batchLockDept,
+      existingSkusSet
+    );
+    return parsed.map((item) => ({
+      ...item,
+      ...(batchEdits[item.tempId] || {}),
+    }));
+  }, [
+    batchRawText,
+    departments,
+    batchDefaultDept,
+    defaultStandardDept,
+    batchOverrideBrand,
+    batchLockDept,
+    existingSkusSet,
+    batchEdits,
+  ]);
+
+  const openBatchModal = () => {
+    setBatchDefaultDept(
+      deptFilter !== 'all' ? deptFilter : defaultStandardDept
+    );
+    setBatchLockDept(deptFilter !== 'all');
+    setBatchOverrideBrand('');
+    setBatchRawText('');
+    setBatchEdits({});
+    setBatchBadge('NOVIDADE');
+    setBatchSkipDuplicates(true);
+    setIsBatchModalOpen(true);
+  };
+
+  const handleConfirmBatchImport = () => {
+    const itemsToCreate = batchPreviewItems.filter(
+      (item) => !(batchSkipDuplicates && item.isDuplicateSku)
+    );
+    if (itemsToCreate.length === 0) return;
+
+    const nowBase = Date.now();
+    const newProducts: Product[] = itemsToCreate.map((item, idx) => {
+      const cleanBrand = item.brand.trim().toUpperCase();
+      return {
+        id: `pl-${(nowBase + idx).toString(36)}`,
+        sku: item.sku.trim().toUpperCase(),
+        name: item.name.trim().toUpperCase(),
+        brand: cleanBrand || undefined,
+        department: item.department,
+        packageType: item.packageType,
+        badge: batchBadge,
+        isNew: batchBadge === 'NOVIDADE' || item.department === 'novidades',
+        isPromo: batchBadge === 'PROMOÇÃO' || item.department === 'promocoes',
+        isNatal: item.department === 'natal',
+        active: true,
+        specs: cleanBrand
+          ? `Marca: ${cleanBrand}\nReferência: ${item.sku.trim().toUpperCase()}`
+          : `Referência: ${item.sku.trim().toUpperCase()}`,
+      };
+    });
+
+    onSaveProducts([...newProducts, ...products]);
+    setIsBatchModalOpen(false);
+    setBatchRawText('');
+    setBatchEdits({});
+    showSavedFeedback(
+      `${newProducts.length} ${
+        newProducts.length === 1 ? 'produto cadastrado' : 'produtos cadastrados'
+      } em lote!`
+    );
   };
 
   const filteredProducts = useMemo(() => {
@@ -185,7 +448,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q)
+        p.sku.toLowerCase().includes(q) ||
+        (p.brand && p.brand.toLowerCase().includes(q))
       );
     });
   }, [products, search, deptFilter, departments]);
@@ -213,11 +477,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setUploadError('');
     setPasteNotice('');
     setIsCreating(true);
-    const defaultDept =
-      hierarchicalAssignableDepts.find((d) => !d.isSystem)?.id ||
-      hierarchicalAssignableDepts[0]?.id ||
-      'utilidades-gerais';
-    setEditingForm(EMPTY_FORM(defaultDept));
+    setEditingForm(EMPTY_FORM(defaultStandardDept));
   };
 
   const openEditModal = (product: Product) => {
@@ -229,6 +489,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       id: product.id,
       sku: product.sku,
       name: product.name,
+      brand: product.brand || '',
       department: product.department,
       packageType: product.packageType || 'Caixa',
       badge: currentBadge,
@@ -288,11 +549,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     if (shouldFillName || shouldFillSku) {
       const filledFields = [
         shouldFillName ? 'Nome' : null,
-        shouldFillSku ? 'Código SKU' : null,
+        shouldFillSku ? 'REF / SKU' : null,
       ]
         .filter(Boolean)
         .join(' e ');
-      setPasteNotice(`${filledFields} preenchido(s) automaticamente pelas primeiras linhas.`);
+      setPasteNotice(
+        `${filledFields} preenchido(s) automaticamente pelas primeiras linhas.`
+      );
     } else {
       setPasteNotice('Bloco colado preservando todas as quebras de linha.');
     }
@@ -302,12 +565,15 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     e.preventDefault();
     if (!editingForm) return;
 
+    const cleanBrand = editingForm.brand.trim().toUpperCase();
+
     const productPayload: Product = {
       id: isCreating ? `pl-${Date.now().toString(36)}` : editingForm.id,
       sku:
         editingForm.sku.trim().toUpperCase() ||
         `PL-${Date.now().toString().slice(-4)}`,
       name: editingForm.name.trim().toUpperCase(),
+      brand: cleanBrand || undefined,
       department: editingForm.department,
       packageType: editingForm.packageType,
       badge: editingForm.badge,
@@ -337,10 +603,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setEditingForm(null);
   };
 
+  const validBatchCount = batchPreviewItems.filter(
+    (item) => !(batchSkipDuplicates && item.isDuplicateSku)
+  ).length;
+
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -348,7 +618,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar produto por nome ou SKU..."
+              placeholder="Buscar por nome, marca ou REF / SKU..."
               className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
             />
           </div>
@@ -368,13 +638,23 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {savedToast && (
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-md">
               <Check className="w-3.5 h-3.5" />
               {savedToast}
             </span>
           )}
+
+          <button
+            type="button"
+            onClick={openBatchModal}
+            className="min-h-[44px] px-4 py-2 rounded-lg bg-[#162A63] hover:bg-[#0B193C] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <ListPlus className="w-4 h-4 text-[#FACC15]" />
+            <span>Cadastrar em Lote</span>
+          </button>
+
           <button
             type="button"
             onClick={openCreateModal}
@@ -393,8 +673,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             <thead>
               <tr className="bg-[#F1F5F9] border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 <th className="py-3 px-4">Produto</th>
+                <th className="py-3 px-3">Marca</th>
                 <th className="py-3 px-3">Categoria / Subcategoria</th>
-                <th className="py-3 px-3">Embalagem</th>
                 <th className="py-3 px-3">Vitrines / Selos</th>
                 <th className="py-3 px-4 text-right">Ações</th>
               </tr>
@@ -425,7 +705,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 text-[11px] font-mono-tabular text-slate-500">
-                            <span>SKU {product.sku}</span>
+                            <span>REF. {product.sku}</span>
                             {!isActive && (
                               <span className="text-rose-600 font-sans font-bold">
                                 · Oculto na vitrine
@@ -438,11 +718,17 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         </div>
                       </div>
                     </td>
+                    <td className="py-3 px-3 text-xs">
+                      {product.brand ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[#0B193C] font-bold text-[11px] uppercase">
+                          {product.brand}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 text-xs">—</span>
+                      )}
+                    </td>
                     <td className="py-3 px-3 text-xs font-semibold text-slate-700">
                       {deptLabel}
-                    </td>
-                    <td className="py-3 px-3 text-xs font-mono-tabular font-semibold text-[#0B193C]">
-                      {getProductPackaging(product)}
                     </td>
                     <td className="py-3 px-3 text-xs">
                       <div className="flex flex-wrap gap-1">
@@ -553,7 +839,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-slate-500">
-                    <span>SKU {product.sku}</span>
+                    <span>
+                      REF. {product.sku}
+                      {product.brand ? ` · ${product.brand}` : ''}
+                    </span>
                     {getProductBadge(product) && (
                       <span className="font-sans font-bold text-[#0099D6]">
                         {getProductBadge(product)}
@@ -564,8 +853,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     {product.name}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {deptLabel} · {getProductPackaging(product)}{' '}
-                    {!isActive && '· Oculto na vitrine'}
+                    {deptLabel} {!isActive && '· Oculto na vitrine'}
                   </p>
                 </div>
               </div>
@@ -609,7 +897,316 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         })}
       </div>
 
-      {/* Add / Edit Product Modal */}
+      {/* Batch Import Products Modal */}
+      {isBatchModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 bg-slate-950/60 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cadastrar Produtos em Lote"
+        >
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-5xl w-full max-h-[94vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 bg-gradient-to-r from-[#0B193C] to-[#162A63] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <ListPlus className="w-5 h-5 text-[#FACC15]" />
+                <div>
+                  <h3 className="font-display text-base font-bold">
+                    Cadastrar Marca, Produtos e REF. em Lote
+                  </h3>
+                  <p className="text-[11px] text-sky-200">
+                    Cole a lista com cabeçalho (CATEGORIA - MARCA) e linhas terminando em - REF. XXX
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBatchModalOpen(false)}
+                aria-label="Fechar cadastro em lote"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+              {/* Top Configuration Bar */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Categoria Padrão / Destino
+                  </label>
+                  <select
+                    value={batchDefaultDept}
+                    onChange={(e) => {
+                      setBatchDefaultDept(e.target.value);
+                      setBatchEdits({});
+                    }}
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                  >
+                    {hierarchicalAssignableDepts.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.isSub ? `   ↳ ${d.label}` : d.label}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={batchLockDept}
+                      onChange={(e) => {
+                        setBatchLockDept(e.target.checked);
+                        setBatchEdits({});
+                      }}
+                      className="w-3.5 h-3.5 accent-[#0099D6]"
+                    />
+                    <span>Forçar esta categoria em todos</span>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Marca Fixa (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={batchOverrideBrand}
+                    onChange={(e) => {
+                      setBatchOverrideBrand(e.target.value);
+                      setBatchEdits({});
+                    }}
+                    placeholder="Vazio = lê do cabeçalho"
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs uppercase rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                  />
+                  <span className="block text-[10px] text-slate-500 mt-1">
+                    Ex: RAYOVAC (se vazio, extrai de "CATEGORIA - MARCA")
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Selo Inicial nos Cards
+                  </label>
+                  <select
+                    value={batchBadge}
+                    onChange={(e) =>
+                      setBatchBadge(e.target.value as ProductBadge)
+                    }
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                  >
+                    <option value="">Sem selo</option>
+                    <option value="NOVIDADE">NOVIDADE</option>
+                    <option value="ALTO GIRO">ALTO GIRO</option>
+                    <option value="PROMOÇÃO">PROMOÇÃO</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-col justify-between">
+                  <span className="block text-xs font-bold text-slate-700 mb-1">
+                    Controle de Duplicados
+                  </span>
+                  <label className="inline-flex items-start gap-2 text-xs text-slate-700 cursor-pointer bg-white border border-slate-200 rounded-lg p-2">
+                    <input
+                      type="checkbox"
+                      checked={batchSkipDuplicates}
+                      onChange={(e) => setBatchSkipDuplicates(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#10B981]"
+                    />
+                    <span>Ignorar automaticamente REF. já existentes</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Paste Textarea */}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="batch-products-textarea"
+                    className="text-xs font-bold text-[#162A63]"
+                  >
+                    Cole sua lista abaixo:
+                  </label>
+                  <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-[#0099D6]" />
+                    Aceita múltiplos grupos (CATEGORIA - MARCA) no mesmo texto
+                  </span>
+                </div>
+                <textarea
+                  id="batch-products-textarea"
+                  rows={6}
+                  value={batchRawText}
+                  onChange={(e) => {
+                    setBatchRawText(e.target.value);
+                    setBatchEdits({});
+                  }}
+                  placeholder={`PILHAS E BATERIAS - RAYOVAC\nPILHA COMUM ZINCO AA PEQUENA 1,5V RAYOVAC AS AMARELINHAS - CARTELA C/ 2 UNIDADES - REF. 558\nPILHA ALCALINA AAA PALITO 1,5V RAYOVAC - CARTELA C/ 4 UNIDADES - REF. 824`}
+                  className="w-full p-3 text-xs font-mono leading-relaxed rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                />
+              </div>
+
+              {/* Live Editable Preview Table */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#162A63]">
+                    Prévia dos Itens Identificados ({batchPreviewItems.length})
+                  </h4>
+                  {batchPreviewItems.some((i) => i.isDuplicateSku) && (
+                    <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                      Itens em amarelo já possuem a mesma REF. no catálogo
+                    </span>
+                  )}
+                </div>
+
+                {batchPreviewItems.length === 0 ? (
+                  <div className="py-8 px-4 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 text-xs text-slate-500">
+                    Cole a lista acima para visualizar a separação automática de <strong>Marca</strong>, <strong>Produto</strong>, <strong>REF.</strong> e <strong>Categoria</strong>.
+                  </div>
+                ) : (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden max-h-[280px] overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="bg-[#F1F5F9] border-b border-slate-200 text-[10px] font-bold uppercase text-slate-600 sticky top-0">
+                        <tr>
+                          <th className="py-2 px-3 w-28">REF. / SKU</th>
+                          <th className="py-2 px-3 w-36">Marca</th>
+                          <th className="py-2 px-3">Nome do Produto</th>
+                          <th className="py-2 px-3 w-48">Categoria</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {batchPreviewItems.map((item) => {
+                          const willSkip =
+                            batchSkipDuplicates && item.isDuplicateSku;
+                          return (
+                            <tr
+                              key={item.tempId}
+                              className={
+                                item.isDuplicateSku
+                                  ? 'bg-amber-50/70'
+                                  : 'bg-white'
+                              }
+                            >
+                              <td className="py-1.5 px-3">
+                                <input
+                                  type="text"
+                                  value={item.sku}
+                                  onChange={(e) =>
+                                    setBatchEdits((prev) => ({
+                                      ...prev,
+                                      [item.tempId]: {
+                                        ...(prev[item.tempId] || {}),
+                                        sku: e.target.value.toUpperCase(),
+                                      },
+                                    }))
+                                  }
+                                  className="w-full px-2 py-1 font-mono-tabular font-bold text-[#0B193C] border border-slate-200 rounded bg-white"
+                                />
+                                {willSkip && (
+                                  <span className="block text-[9px] font-bold text-amber-700 mt-0.5">
+                                    Já existe (ignorado)
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-3">
+                                <input
+                                  type="text"
+                                  value={item.brand}
+                                  placeholder="Sem marca"
+                                  onChange={(e) =>
+                                    setBatchEdits((prev) => ({
+                                      ...prev,
+                                      [item.tempId]: {
+                                        ...(prev[item.tempId] || {}),
+                                        brand: e.target.value.toUpperCase(),
+                                      },
+                                    }))
+                                  }
+                                  className="w-full px-2 py-1 font-semibold uppercase text-slate-800 border border-slate-200 rounded bg-white"
+                                />
+                              </td>
+                              <td className="py-1.5 px-3">
+                                <input
+                                  type="text"
+                                  value={item.name}
+                                  onChange={(e) =>
+                                    setBatchEdits((prev) => ({
+                                      ...prev,
+                                      [item.tempId]: {
+                                        ...(prev[item.tempId] || {}),
+                                        name: e.target.value.toUpperCase(),
+                                      },
+                                    }))
+                                  }
+                                  className="w-full px-2 py-1 font-bold uppercase text-[#162A63] border border-slate-200 rounded bg-white"
+                                />
+                              </td>
+                              <td className="py-1.5 px-3">
+                                <select
+                                  value={item.department}
+                                  onChange={(e) =>
+                                    setBatchEdits((prev) => ({
+                                      ...prev,
+                                      [item.tempId]: {
+                                        ...(prev[item.tempId] || {}),
+                                        department: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className="w-full px-2 py-1 text-[11px] font-semibold border border-slate-200 rounded bg-white"
+                                >
+                                  {hierarchicalAssignableDepts.map((d) => (
+                                    <option key={d.id} value={d.id}>
+                                      {d.isSub ? `↳ ${d.label}` : d.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+              <span className="text-xs text-slate-500">
+                {validBatchCount > 0
+                  ? `${validBatchCount} ${
+                      validBatchCount === 1
+                        ? 'produto pronto para cadastrar'
+                        : 'produtos prontos para cadastrar'
+                    }`
+                  : 'Nenhum produto novo para cadastrar'}
+              </span>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsBatchModalOpen(false)}
+                  className="min-h-[42px] px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={validBatchCount === 0}
+                  onClick={handleConfirmBatchImport}
+                  className="min-h-[42px] px-5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-45 text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>
+                    Cadastrar{' '}
+                    {validBatchCount > 0 ? `(${validBatchCount} itens)` : 'em Lote'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Single Product Modal */}
       {editingForm && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-5 bg-slate-950/60 backdrop-blur-[1px]"
@@ -623,7 +1220,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 <h3 className="font-display text-base font-bold">
                   {isCreating
                     ? 'Novo Produto no Catálogo'
-                    : `Editar Produto · ${editingForm.sku}`}
+                    : `Editar Produto · REF. ${editingForm.sku}`}
                 </h3>
                 <p className="text-[11px] text-sky-200">
                   Cadastro padronizado com foto quadrada 800×800 px e colagem rápida
@@ -655,7 +1252,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         Dados Principais e Imagem
                       </h4>
                       <p className="text-[11px] text-slate-500">
-                        Identificação, categoria ou subcategoria, vitrines especiais e foto quadrada (800×800 px)
+                        Identificação, marca, categoria ou subcategoria e foto quadrada (800×800 px)
                       </p>
                     </div>
                   </div>
@@ -733,10 +1330,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Código SKU *
+                      REF. / Código SKU *
                     </label>
                     <input
                       type="text"
@@ -745,8 +1342,25 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       onChange={(e) =>
                         setEditingForm({ ...editingForm, sku: e.target.value })
                       }
-                      placeholder="PL-1201"
+                      placeholder="558"
                       className="w-full min-h-[42px] px-3 py-2 text-sm font-mono-tabular rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      <span className="inline-flex items-center gap-1">
+                        <Tag className="w-3 h-3 text-[#0099D6]" />
+                        Marca
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      value={editingForm.brand}
+                      onChange={(e) =>
+                        setEditingForm({ ...editingForm, brand: e.target.value })
+                      }
+                      placeholder="EX: RAYOVAC"
+                      className="w-full min-h-[42px] px-3 py-2 text-sm uppercase rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
                     />
                   </div>
                   <div className="sm:col-span-2">
@@ -760,7 +1374,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       onChange={(e) =>
                         setEditingForm({ ...editingForm, name: e.target.value })
                       }
-                      placeholder="EX: GARRAFA TÉRMICA INOX 1L"
+                      placeholder="EX: PILHA COMUM ZINCO AA PEQUENA 1,5V"
                       className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
                     />
                   </div>
@@ -803,8 +1417,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       }
                       className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
                     >
-                      <option value="Caixa">Caixa (Caixa Fechada)</option>
-                      <option value="Fardo">Fardo (Fardo Fechado)</option>
+                      <option value="Caixa">Caixa</option>
+                      <option value="Fardo">Fardo</option>
                     </select>
                   </div>
 
@@ -924,7 +1538,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     </label>
                     <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
                       <Sparkles className="w-3 h-3 text-[#0099D6]" />
-                      Preenche Nome e SKU automaticamente se estiverem vazios
+                      Preenche Nome e REF. automaticamente se estiverem vazios
                     </span>
                   </div>
                   <textarea
@@ -935,7 +1549,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     onChange={(e) =>
                       setEditingForm({ ...editingForm, specs: e.target.value })
                     }
-                    placeholder={`Cole aqui o texto do catálogo do fornecedor:\nSKU: PL-1201\nNome: Garrafa Térmica Inox 1L\n--------------------------------\nMaterial: Aço Inox 304\nEAN: 7891234567890\nCores: Sortidas\nMedidas: 29 cm altura`}
+                    placeholder={`Cole aqui o texto do catálogo do fornecedor:\nPILHA COMUM ZINCO AA PEQUENA 1,5V RAYOVAC - CARTELA C/ 2 UNIDADES - REF. 558\n--------------------------------\nMarca: RAYOVAC\nEAN: 7891234567890`}
                     className="w-full px-3.5 py-2.5 text-sm leading-relaxed rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0099D6] font-sans whitespace-pre-wrap"
                   />
                   {pasteNotice && (
@@ -959,7 +1573,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         dimensions: e.target.value,
                       })
                     }
-                    placeholder="Ex: 1 Litro · 29 cm altura"
+                    placeholder="Ex: Cartela c/ 2 unidades · 1,5V"
                     className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
                   />
                 </div>

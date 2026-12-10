@@ -4,6 +4,10 @@ import {
   ArrowUp,
   Camera,
   Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   CornerDownRight,
   Edit3,
   FolderPlus,
@@ -154,6 +158,9 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
   const [isBatchOpen, setIsBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState('');
 
+  // Controle de categorias pai expandidas (retraídas por padrão para facilitar navegação)
+  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState('');
   const [editShortLabel, setEditShortLabel] = useState('');
@@ -181,7 +188,19 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     [departments]
   );
 
-  // Lista organizada hierarquicamente: Pai seguido imediatamente de suas Subcategorias
+  // Mapa de subcategorias por ID da categoria pai
+  const childrenByParent = useMemo(() => {
+    const map: Record<string, Department[]> = {};
+    departments.forEach((dept) => {
+      if (dept.parentId && dept.parentId !== dept.id) {
+        if (!map[dept.parentId]) map[dept.parentId] = [];
+        map[dept.parentId].push(dept);
+      }
+    });
+    return map;
+  }, [departments]);
+
+  // Lista organizada hierarquicamente: Pai seguido de suas Subcategorias apenas quando expandido
   const organizedDepartments = useMemo(() => {
     const validIds = new Set(departments.map((d) => d.id));
     const roots = departments.filter(
@@ -191,12 +210,40 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
     roots.forEach((root) => {
       ordered.push(root);
-      const children = departments.filter((d) => d.parentId === root.id);
-      ordered.push(...children);
+      const children = childrenByParent[root.id] || [];
+      const hasEditingChild = children.some((c) => c.id === editingId);
+      if (expandedParents[root.id] || hasEditingChild) {
+        ordered.push(...children);
+      }
     });
 
     return ordered;
-  }, [departments]);
+  }, [departments, childrenByParent, expandedParents, editingId]);
+
+  const parentsWithChildrenCount = useMemo(
+    () =>
+      Object.values(childrenByParent).filter((list) => list.length > 0).length,
+    [childrenByParent]
+  );
+
+  const toggleParentExpand = (parentId: string) => {
+    setExpandedParents((prev) => ({
+      ...prev,
+      [parentId]: !prev[parentId],
+    }));
+  };
+
+  const handleExpandAll = () => {
+    const next: Record<string, boolean> = {};
+    Object.keys(childrenByParent).forEach((parentId) => {
+      next[parentId] = true;
+    });
+    setExpandedParents(next);
+  };
+
+  const handleCollapseAll = () => {
+    setExpandedParents({});
+  };
 
   // Prévia em tempo real do bloco colado em lote
   const batchPreview = useMemo(() => {
@@ -262,6 +309,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     );
 
     const createdList: Department[] = [];
+    const autoExpandMap: Record<string, boolean> = {};
 
     for (const item of parsedItems) {
       if (!item.isSub) {
@@ -291,6 +339,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
               parentId: parentDept.id,
             };
             createdList.push(newSub);
+            autoExpandMap[parentDept.id] = true;
           }
         }
       }
@@ -302,6 +351,9 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     }
 
     onSaveDepartments([...departments, ...createdList]);
+    if (Object.keys(autoExpandMap).length > 0) {
+      setExpandedParents((prev) => ({ ...prev, ...autoExpandMap }));
+    }
     setBatchText('');
     setIsBatchOpen(false);
     showFeedback(
@@ -322,9 +374,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     if (deptId === 'natal') {
       return Boolean(product.isNatal) || product.department === 'natal';
     }
-    const childIds = departments
-      .filter((d) => d.parentId === deptId)
-      .map((d) => d.id);
+    const childIds = (childrenByParent[deptId] || []).map((d) => d.id);
     return product.department === deptId || childIds.includes(product.department);
   };
 
@@ -404,6 +454,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     setNewLabel('');
     setNewShortLabel('');
     setNewDescription(`Subcategoria de ${parentDept.shortLabel || parentDept.label}`);
+    setExpandedParents((prev) => ({ ...prev, [parentDept.id]: true }));
     createInputRef.current?.focus();
     createInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
@@ -433,6 +484,9 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     };
 
     onSaveDepartments([...departments, created]);
+    if (parentObj) {
+      setExpandedParents((prev) => ({ ...prev, [parentObj.id]: true }));
+    }
     setNewLabel('');
     setNewShortLabel('');
     setNewDescription('');
@@ -481,6 +535,9 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
           : d
       )
     );
+    if (editParentId) {
+      setExpandedParents((prev) => ({ ...prev, [editParentId]: true }));
+    }
     setEditingId(null);
     showFeedback('Categoria atualizada');
   };
@@ -752,7 +809,34 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         </div>
       </form>
 
-      {/* Categories & Subcategories Tree List */}
+      {/* Toolbar Expandir / Recolher Subcategorias */}
+      {parentsWithChildrenCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <p className="text-xs text-slate-500">
+            Toque sobre uma categoria principal com subcategorias para expandir ou recolher.
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExpandAll}
+              className="min-h-[34px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#162A63] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ChevronsUpDown className="w-3.5 h-3.5 text-[#0099D6]" />
+              <span>Expandir Todas</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCollapseAll}
+              className="min-h-[34px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ChevronsDownUp className="w-3.5 h-3.5 text-slate-500" />
+              <span>Recolher Todas</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Categories & Subcategories Collapsible Tree List */}
       <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
         {organizedDepartments.map((dept) => {
           const itemCount = products.filter((p) => isProductInCategory(p, dept.id)).length;
@@ -761,13 +845,22 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
             ? departments.find((d) => d.id === dept.parentId)
             : undefined;
           const isSubcategory = Boolean(parentDept);
+          const subcats = !isSubcategory ? childrenByParent[dept.id] || [] : [];
+          const hasSubcategories = subcats.length > 0;
+          const isExpanded =
+            Boolean(expandedParents[dept.id]) ||
+            subcats.some((c) => c.id === editingId);
           const rawIdx = departments.findIndex((d) => d.id === dept.id);
 
           return (
             <div
               key={dept.id}
-              className={`p-3.5 sm:px-5 space-y-3 ${
-                isSubcategory ? 'bg-slate-50/70 sm:pl-10' : ''
+              className={`p-3.5 sm:px-5 space-y-3 transition-colors ${
+                isSubcategory
+                  ? 'bg-slate-50/80 sm:pl-10 border-l-4 border-l-[#0099D6]'
+                  : hasSubcategories && isExpanded
+                  ? 'bg-sky-50/25'
+                  : ''
               }`}
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -828,17 +921,57 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="min-w-0 flex-1">
+                  <div
+                    role={hasSubcategories ? 'button' : undefined}
+                    tabIndex={hasSubcategories ? 0 : undefined}
+                    aria-expanded={hasSubcategories ? isExpanded : undefined}
+                    onClick={
+                      hasSubcategories
+                        ? () => toggleParentExpand(dept.id)
+                        : undefined
+                    }
+                    onKeyDown={
+                      hasSubcategories
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleParentExpand(dept.id);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={`min-w-0 flex-1 select-none ${
+                      hasSubcategories
+                        ? 'cursor-pointer group rounded-lg -m-1.5 p-1.5 hover:bg-slate-100/80 transition-colors'
+                        : ''
+                    }`}
+                  >
                     <div className="flex flex-wrap items-center gap-2">
+                      {hasSubcategories && (
+                        <span className="w-6 h-6 rounded-md bg-[#162A63]/10 text-[#162A63] group-hover:bg-[#0099D6] group-hover:text-white inline-flex items-center justify-center transition-colors shrink-0">
+                          {isExpanded ? (
+                            <ChevronDown className="w-4 h-4" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4" />
+                          )}
+                        </span>
+                      )}
                       {isSubcategory && (
                         <CornerDownRight className="w-4 h-4 text-[#0099D6] shrink-0" />
                       )}
-                      <span className="font-display text-sm font-bold text-[#162A63]">
+                      <span className="font-display text-sm font-bold text-[#162A63] group-hover:text-[#0099D6] transition-colors">
                         {dept.label}
                       </span>
                       <span className="font-mono-tabular text-[11px] text-slate-500">
                         ({itemCount} {itemCount === 1 ? 'produto' : 'produtos'})
                       </span>
+                      {hasSubcategories && (
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#162A63] bg-sky-100 border border-sky-200 px-2 py-0.5 rounded-full">
+                          {subcats.length}{' '}
+                          {subcats.length === 1 ? 'subcategoria' : 'subcategorias'} ·{' '}
+                          {isExpanded ? 'recolher' : 'abrir'}
+                        </span>
+                      )}
                       {parentDept && (
                         <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
                           Subcategoria de {parentDept.shortLabel}
