@@ -1,16 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  CheckSquare,
   ClipboardPaste,
   Edit3,
   Eye,
   EyeOff,
+  FolderInput,
   Image as ImageIcon,
   Layers,
   ListPlus,
   Plus,
   Search,
   Sparkles,
+  Square,
   Tag,
   Trash2,
   Upload,
@@ -96,7 +99,6 @@ function matchDepartmentByHeader(
       d.id !== 'natal'
   );
 
-  // 1. Correspondência exata no label ou shortLabel
   const exact = assignable.find(
     (d) =>
       normalizeCompare(d.label) === target ||
@@ -104,7 +106,6 @@ function matchDepartmentByHeader(
   );
   if (exact) return exact.id;
 
-  // 2. Correspondência parcial (ex: "PILHAS E BATERIAS" dentro de "ELETRICOS / PILHAS E BATERIAS")
   const partial = assignable.find((d) => {
     const lbl = normalizeCompare(d.label);
     const sh = normalizeCompare(d.shortLabel);
@@ -137,13 +138,11 @@ function parseBatchProductsList(
   let currentDept = defaultDeptId;
 
   lines.forEach((line, idx) => {
-    // Procura padrão "- REF. 558", "REF: 558", "REF 558", "SKU 558", "CÓD. 558"
     const refMatch = line.match(
       /(?:^|[\s\-–|(/])(?:REF\.?|SKU|C[ÓO]D(?:IGO)?\.?)\s*[:\-–]?\s*([A-Za-z0-9._\-\/]+)\s*\)?$/i
     );
 
     if (!refMatch) {
-      // Linha de cabeçalho de grupo, ex: "PILHAS E BATERIAS - RAYOVAC"
       const dashParts = line.split(/\s+[-–]\s+/);
       if (dashParts.length >= 2) {
         const catPart = dashParts.slice(0, -1).join(' - ').trim();
@@ -159,7 +158,6 @@ function parseBatchProductsList(
           );
         }
       } else {
-        // Cabeçalho com apenas uma informação (tenta casar categoria ou assume marca)
         if (!lockDepartment) {
           const matched = matchDepartmentByHeader(line, departments, '');
           if (matched) {
@@ -319,6 +317,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [pasteNotice, setPasteNotice] = useState('');
 
+  // Seleção em lote para mover / gerenciar produtos existentes
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [bulkTargetDept, setBulkTargetDept] = useState<string>('');
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState<boolean>(false);
+
   // Estados do Modal de Cadastro em Lote
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
   const [batchRawText, setBatchRawText] = useState('');
@@ -333,7 +336,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
   const showSavedFeedback = (msg: string) => {
     setSavedToast(msg);
-    window.setTimeout(() => setSavedToast(''), 2500);
+    window.setTimeout(() => setSavedToast(''), 2800);
   };
 
   const getDepartmentDisplayName = (deptId: string): string => {
@@ -454,6 +457,96 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     });
   }, [products, search, deptFilter, departments]);
 
+  // Controle de seleção em lote
+  const selectedSet = useMemo(
+    () => new Set(selectedProductIds),
+    [selectedProductIds]
+  );
+
+  const allFilteredSelected =
+    filteredProducts.length > 0 &&
+    filteredProducts.every((p) => selectedSet.has(p.id));
+
+  const toggleSelectProduct = (productId: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedProductIds((prev) =>
+      prev.includes(productId)
+        ? prev.filter((id) => id !== productId)
+        : [...prev, productId]
+    );
+  };
+
+  const handleToggleSelectAllFiltered = () => {
+    setConfirmBulkDelete(false);
+    if (allFilteredSelected) {
+      const filteredIds = new Set(filteredProducts.map((p) => p.id));
+      setSelectedProductIds((prev) => prev.filter((id) => !filteredIds.has(id)));
+    } else {
+      const merged = new Set(selectedProductIds);
+      filteredProducts.forEach((p) => merged.add(p.id));
+      setSelectedProductIds(Array.from(merged));
+    }
+  };
+
+  const handleBulkMoveDepartment = () => {
+    if (selectedProductIds.length === 0 || !bulkTargetDept) return;
+    const idsToMove = new Set(selectedProductIds);
+    const updated = products.map((p) => {
+      if (!idsToMove.has(p.id)) return p;
+      return {
+        ...p,
+        department: bulkTargetDept,
+        isNew: bulkTargetDept === 'novidades' ? true : p.isNew,
+        isPromo: bulkTargetDept === 'promocoes' ? true : p.isPromo,
+        isNatal: bulkTargetDept === 'natal' ? true : p.isNatal,
+      };
+    });
+
+    onSaveProducts(updated);
+    const movedCount = selectedProductIds.length;
+    const destName = getDepartmentDisplayName(bulkTargetDept);
+    setSelectedProductIds([]);
+    setConfirmBulkDelete(false);
+    showSavedFeedback(
+      `${movedCount} ${
+        movedCount === 1 ? 'produto movido' : 'produtos movidos'
+      } para ${destName}!`
+    );
+  };
+
+  const handleBulkSetActive = (nextActive: boolean) => {
+    if (selectedProductIds.length === 0) return;
+    const ids = new Set(selectedProductIds);
+    const updated = products.map((p) =>
+      ids.has(p.id) ? { ...p, active: nextActive } : p
+    );
+    onSaveProducts(updated);
+    const count = selectedProductIds.length;
+    setSelectedProductIds([]);
+    showSavedFeedback(
+      `${count} ${
+        count === 1 ? 'produto atualizado' : 'produtos atualizados'
+      } (${nextActive ? 'ativos' : 'ocultos'}).`
+    );
+  };
+
+  const handleBulkDelete = () => {
+    if (selectedProductIds.length === 0) return;
+    if (!confirmBulkDelete) {
+      setConfirmBulkDelete(true);
+      return;
+    }
+    const ids = new Set(selectedProductIds);
+    const updated = products.filter((p) => !ids.has(p.id));
+    onSaveProducts(updated);
+    const count = selectedProductIds.length;
+    setSelectedProductIds([]);
+    setConfirmBulkDelete(false);
+    showSavedFeedback(
+      `${count} ${count === 1 ? 'produto excluído' : 'produtos excluídos'}.`
+    );
+  };
+
   const handleToggleActive = (productId: string) => {
     const updated = products.map((p) =>
       p.id === productId ? { ...p, active: p.active === false } : p
@@ -469,6 +562,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     }
     const updated = products.filter((p) => p.id !== productId);
     onSaveProducts(updated);
+    setSelectedProductIds((prev) => prev.filter((id) => id !== productId));
     setConfirmDeleteId(null);
     showSavedFeedback('Produto excluído');
   };
@@ -610,61 +704,176 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por nome, marca ou REF / SKU..."
-              className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
-            />
+      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar por nome, marca ou REF / SKU..."
+                className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+              />
+            </div>
+
+            <select
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              aria-label="Filtrar produtos por categoria"
+              className="min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+            >
+              <option value="all">Todas as categorias ({products.length})</option>
+              {hierarchicalAssignableDepts.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.isSub ? `   ↳ ${d.label}` : d.label}
+                </option>
+              ))}
+            </select>
           </div>
 
-          <select
-            value={deptFilter}
-            onChange={(e) => setDeptFilter(e.target.value)}
-            aria-label="Filtrar produtos por categoria"
-            className="min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
-          >
-            <option value="all">Todas as categorias ({products.length})</option>
-            {hierarchicalAssignableDepts.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.isSub ? `   ↳ ${d.label}` : d.label}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {savedToast && (
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-md">
+                <Check className="w-3.5 h-3.5" />
+                {savedToast}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={openBatchModal}
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[#162A63] hover:bg-[#0B193C] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <ListPlus className="w-4 h-4 text-[#FACC15]" />
+              <span>Cadastrar em Lote</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Adicionar Produto</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {savedToast && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-md">
-              <Check className="w-3.5 h-3.5" />
-              {savedToast}
-            </span>
-          )}
+        {/* Barra de Seleção Rápida */}
+        {filteredProducts.length > 0 && (
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <button
+              type="button"
+              onClick={handleToggleSelectAllFiltered}
+              className="inline-flex items-center gap-2 font-bold text-[#162A63] hover:text-[#0099D6] py-1 cursor-pointer"
+            >
+              {allFilteredSelected ? (
+                <CheckSquare className="w-4 h-4 text-[#0099D6]" />
+              ) : (
+                <Square className="w-4 h-4 text-slate-400" />
+              )}
+              <span>
+                {allFilteredSelected
+                  ? `Desmarcar todos (${filteredProducts.length})`
+                  : `Selecionar todos os ${filteredProducts.length} produtos exibidos`}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={openBatchModal}
-            className="min-h-[44px] px-4 py-2 rounded-lg bg-[#162A63] hover:bg-[#0B193C] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <ListPlus className="w-4 h-4 text-[#FACC15]" />
-            <span>Cadastrar em Lote</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="min-h-[44px] px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Adicionar Produto</span>
-          </button>
-        </div>
+            {selectedProductIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedProductIds([]);
+                  setConfirmBulkDelete(false);
+                }}
+                className="text-slate-500 hover:text-rose-600 font-semibold cursor-pointer"
+              >
+                Limpar seleção ({selectedProductIds.length})
+              </button>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Barra Flutuante / Fixa de Ações em Lote (Mover Categoria, Ativar/Ocultar, Excluir) */}
+      {selectedProductIds.length > 0 && (
+        <div className="sticky top-2 z-30 bg-[#0B193C] text-white border border-[#0099D6] rounded-xl p-3.5 sm:px-5 shadow-xl flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2.5 py-1 rounded-md bg-[#0099D6] text-white font-mono-tabular text-xs font-extrabold">
+              {selectedProductIds.length}{' '}
+              {selectedProductIds.length === 1 ? 'selecionado' : 'selecionados'}
+            </span>
+            <span className="text-xs sm:text-sm font-semibold text-sky-100">
+              Escolha a categoria de destino para mover em lote:
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={bulkTargetDept}
+              onChange={(e) => setBulkTargetDept(e.target.value)}
+              aria-label="Categoria de destino para mover em lote"
+              className="min-h-[40px] px-3 py-1.5 text-xs font-bold rounded-lg border border-sky-400/50 bg-white text-[#0B193C] focus:outline-none focus:ring-2 focus:ring-[#FACC15] max-w-xs"
+            >
+              <option value="">Selecione a categoria correta...</option>
+              {hierarchicalAssignableDepts.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.isSub ? `   ↳ ${d.label}` : d.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              disabled={!bulkTargetDept}
+              onClick={handleBulkMoveDepartment}
+              className="min-h-[40px] px-4 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-45 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <FolderInput className="w-4 h-4" />
+              <span>Mover para Categoria</span>
+            </button>
+
+            <div className="h-6 w-px bg-white/15 hidden sm:block mx-0.5" />
+
+            <button
+              type="button"
+              onClick={() => handleBulkSetActive(true)}
+              title="Ativar selecionados na vitrine"
+              className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Ativar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleBulkSetActive(false)}
+              title="Ocultar selecionados da vitrine"
+              className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span>Ocultar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleBulkDelete}
+              className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
+                confirmBulkDelete
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-rose-500/20 hover:bg-rose-600 text-rose-200 hover:text-white'
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>
+                {confirmBulkDelete ? 'Confirmar Exclusão' : 'Excluir'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Desktop Table */}
       <div className="hidden lg:block bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -672,7 +881,16 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#F1F5F9] border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                <th className="py-3 px-4">Produto</th>
+                <th className="py-3 pl-4 pr-2 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredSelected}
+                    onChange={handleToggleSelectAllFiltered}
+                    aria-label="Selecionar todos os produtos da lista"
+                    className="w-4 h-4 accent-[#0099D6] rounded cursor-pointer"
+                  />
+                </th>
+                <th className="py-3 px-3">Produto</th>
                 <th className="py-3 px-3">Marca</th>
                 <th className="py-3 px-3">Categoria / Subcategoria</th>
                 <th className="py-3 px-3">Vitrines / Selos</th>
@@ -682,6 +900,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             <tbody className="divide-y divide-slate-200 text-sm">
               {filteredProducts.map((product) => {
                 const isActive = product.active !== false;
+                const isSelected = selectedSet.has(product.id);
                 const deptLabel = getDepartmentDisplayName(product.department);
                 const badge = getProductBadge(product);
                 const inNatal = Boolean(product.isNatal) || product.department === 'natal';
@@ -692,10 +911,23 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                   <tr
                     key={product.id}
                     className={
-                      !isActive ? 'bg-slate-50/80 opacity-65' : 'hover:bg-slate-50/60'
+                      isSelected
+                        ? 'bg-sky-50/80'
+                        : !isActive
+                        ? 'bg-slate-50/80 opacity-65'
+                        : 'hover:bg-slate-50/60'
                     }
                   >
-                    <td className="py-3 px-4">
+                    <td className="py-3 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectProduct(product.id)}
+                        aria-label={`Selecionar ${product.name}`}
+                        className="w-4 h-4 accent-[#0099D6] rounded cursor-pointer"
+                      />
+                    </td>
+                    <td className="py-3 px-3">
                       <div className="flex items-center gap-3">
                         <div className="w-12 h-12 rounded border border-slate-200 bg-white p-1 shrink-0">
                           <ProductMedia
@@ -822,15 +1054,27 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-3">
         {filteredProducts.map((product) => {
           const isActive = product.active !== false;
+          const isSelected = selectedSet.has(product.id);
           const deptLabel = getDepartmentDisplayName(product.department);
           return (
             <div
               key={product.id}
-              className={`bg-white border border-slate-200 rounded-xl p-3.5 space-y-3 ${
-                !isActive ? 'opacity-65 bg-slate-50' : ''
+              className={`border rounded-xl p-3.5 space-y-3 transition-colors ${
+                isSelected
+                  ? 'bg-sky-50/80 border-[#0099D6]'
+                  : !isActive
+                  ? 'opacity-65 bg-slate-50 border-slate-200'
+                  : 'bg-white border-slate-200'
               }`}
             >
               <div className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onChange={() => toggleSelectProduct(product.id)}
+                  aria-label={`Selecionar ${product.name}`}
+                  className="w-4 h-4 mt-1 accent-[#0099D6] rounded cursor-pointer shrink-0"
+                />
                 <div className="w-14 h-14 rounded border border-slate-200 bg-white p-1 shrink-0">
                   <ProductMedia
                     product={product}
@@ -929,7 +1173,6 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             </div>
 
             <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
-              {/* Top Configuration Bar */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1016,7 +1259,6 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 </div>
               </div>
 
-              {/* Paste Textarea */}
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <label
@@ -1043,7 +1285,6 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 />
               </div>
 
-              {/* Live Editable Preview Table */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#162A63]">
