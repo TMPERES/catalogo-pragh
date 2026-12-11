@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowDownAZ,
   ArrowUp,
   Camera,
   Check,
@@ -33,6 +34,8 @@ interface AdminCategoriesTabProps {
   onSaveDepartments: (departments: Department[]) => void;
   onSaveProducts: (products: Product[]) => void;
 }
+
+const PINNED_TOP_IDS = new Set(['all', 'promocoes', 'natal', 'novidades']);
 
 const PRESET_DEPARTMENTS_LIST = [
   'AUTOMOTIVOS',
@@ -228,6 +231,43 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     [childrenByParent]
   );
 
+  // Ordenar categorias e subcategorias de A-Z mantendo Promoções, Natal e Novidades no topo
+  const handleSortAlphabetically = () => {
+    const compareAlpha = (a: Department, b: Department) =>
+      normalizeKey(a.label).localeCompare(normalizeKey(b.label), 'pt-BR', {
+        sensitivity: 'base',
+      });
+
+    const validIds = new Set(departments.map((d) => d.id));
+    const isRoot = (d: Department) =>
+      !d.parentId || !validIds.has(d.parentId) || d.parentId === d.id;
+
+    // Preserva exatamente a posição dos itens fixos do topo (all, promocoes, natal, novidades)
+    const pinnedRoots = departments.filter(
+      (d) => isRoot(d) && PINNED_TOP_IDS.has(d.id)
+    );
+
+    // Ordena todas as outras categorias principais de A a Z
+    const regularRoots = departments
+      .filter((d) => isRoot(d) && !PINNED_TOP_IDS.has(d.id))
+      .sort(compareAlpha);
+
+    const sortedList: Department[] = [];
+
+    [...pinnedRoots, ...regularRoots].forEach((root) => {
+      sortedList.push(root);
+      const sortedChildren = departments
+        .filter((d) => d.parentId === root.id && d.id !== root.id)
+        .sort(compareAlpha);
+      sortedList.push(...sortedChildren);
+    });
+
+    onSaveDepartments(sortedList);
+    showFeedback(
+      'Categorias e subcategorias ordenadas de A–Z (Promoções, Natal e Novidades mantidos no topo)!'
+    );
+  };
+
   const selectedDeptSet = useMemo(
     () => new Set(selectedDeptIds),
     [selectedDeptIds]
@@ -284,16 +324,12 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       return;
     }
 
-    // Reatribui produtos das subcategorias excluídas para a categoria pai (evita perda de produtos)
     const fallbackRootId =
       departments.find(
         (d) =>
           !idsToDelete.has(d.id) &&
           !d.parentId &&
-          d.id !== 'all' &&
-          d.id !== 'novidades' &&
-          d.id !== 'promocoes' &&
-          d.id !== 'natal'
+          !PINNED_TOP_IDS.has(d.id)
       )?.id || 'utilidades-gerais';
 
     let movedProductsCount = 0;
@@ -501,10 +537,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     const fallbackDept =
       departments.find(
         (d) =>
-          d.id !== 'all' &&
-          d.id !== 'novidades' &&
-          d.id !== 'promocoes' &&
-          d.id !== 'natal' &&
+          !PINNED_TOP_IDS.has(d.id) &&
           d.id !== deptId
       )?.id || 'utilidades-gerais';
 
@@ -980,32 +1013,45 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         </div>
       )}
 
-      {/* Toolbar Expandir / Recolher Subcategorias */}
-      {parentsWithChildrenCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <p className="text-xs text-slate-500">
-            Toque sobre uma categoria principal para abrir suas subcategorias ou marque as caixas para excluir em lote.
-          </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExpandAll}
-              className="min-h-[34px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#162A63] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <ChevronsUpDown className="w-3.5 h-3.5 text-[#0099D6]" />
-              <span>Expandir Todas</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCollapseAll}
-              className="min-h-[34px] px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <ChevronsDownUp className="w-3.5 h-3.5 text-slate-500" />
-              <span>Recolher Todas</span>
-            </button>
-          </div>
+      {/* Toolbar de Organização: Ordenar A-Z + Expandir / Recolher Subcategorias */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <p className="text-xs text-slate-500">
+          Organize a ordem do menu da vitrine ou clique em uma categoria para abrir suas subcategorias.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSortAlphabetically}
+            title="Ordenar todas as categorias e subcategorias de A a Z, mantendo Promoções, Natal e Novidades fixos no topo"
+            className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#162A63] hover:bg-[#0B193C] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+          >
+            <ArrowDownAZ className="w-4 h-4 text-[#FACC15]" />
+            <span>Ordenar A–Z</span>
+          </button>
+
+          {parentsWithChildrenCount > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleExpandAll}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#162A63] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ChevronsUpDown className="w-3.5 h-3.5 text-[#0099D6]" />
+                <span>Expandir Todas</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ChevronsDownUp className="w-3.5 h-3.5 text-slate-500" />
+                <span>Recolher Todas</span>
+              </button>
+            </>
+          )}
         </div>
-      )}
+      </div>
 
       {/* Categories & Subcategories Collapsible Tree List */}
       <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
@@ -1100,7 +1146,6 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                   </div>
                 ) : (
                   <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-                    {/* Checkbox para seleção em lote (disponível para qualquer item não-sistema) */}
                     {!dept.isSystem && (
                       <input
                         type="checkbox"
@@ -1181,7 +1226,6 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-center">
-                  {/* Atalho para selecionar/desmarcar todas as subcategorias desta categoria pai */}
                   {!isSubcategory &&
                     deletableSubcats.length > 0 &&
                     !isEditing && (
