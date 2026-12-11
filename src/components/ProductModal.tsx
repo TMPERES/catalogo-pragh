@@ -3,13 +3,12 @@ import {
   FileText,
   MessageCircle,
   Minus,
-  Package,
   Plus,
   ShoppingCart,
   X,
 } from 'lucide-react';
 import { Product } from '../types';
-import { getProductBadge, getProductPackaging } from '../utils/format';
+import { getProductBadge } from '../utils/format';
 import { ProductMedia } from './ProductMedia';
 
 interface ProductModalProps {
@@ -127,19 +126,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                 </h2>
               </div>
 
-              {/* Packaging & Quantity Input Box */}
-              <div className="p-3.5 rounded-lg bg-[#F1F5F9] border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                    <Package className="w-4 h-4 text-[#0099D6] shrink-0" />
-                    Embalagem de Venda
-                  </span>
-                  <span className="font-mono-tabular font-bold text-[#0B193C]">
-                    {getProductPackaging(product)}
-                  </span>
-                </div>
-
-                <div className="pt-2.5 border-t border-slate-200/80 flex items-center justify-between gap-3">
+              {/* Quantity Input Box */}
+              <div className="p-3.5 rounded-lg bg-[#F1F5F9] border border-slate-200">
+                <div className="flex items-center justify-between gap-3">
                   <label
                     htmlFor="modal-qty-input"
                     className="text-xs sm:text-sm font-bold text-[#162A63]"

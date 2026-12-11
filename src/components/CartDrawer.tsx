@@ -27,7 +27,6 @@ import {
   buildWhatsAppUrl,
   formatCnpjMask,
   formatWhatsAppDisplay,
-  getProductPackaging,
   isValidCnpj,
 } from '../utils/format';
 import {
@@ -99,7 +98,7 @@ function formatQuoteMessageWithUnits(params: {
     lines.push(
       `${idx + 1}. *[SKU ${product.sku}]* ${product.name} — *Qtd: ${qty} ${
         qty === 1 ? 'unidade' : 'unidades'
-      }* (${getProductPackaging(product)})`
+      }*`
     );
   });
 
@@ -399,7 +398,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
                           <div className="flex-1 min-w-0">
                             <span className="block font-mono-tabular text-[10px] text-slate-500">
-                              SKU {product.sku} · {getProductPackaging(product)}
+                              SKU {product.sku}
                             </span>
                             <p className="text-xs font-bold text-[#162A63] uppercase leading-snug line-clamp-2">
                               {product.name}
@@ -485,7 +484,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </span>
                 </div>
                 <p className="pt-1.5 border-t border-slate-200/80 text-[11px] text-slate-600">
-                  Valores e fechamento por embalagem confirmados no atendimento via CNPJ.
+                  Valores e fechamento confirmados no atendimento via CNPJ.
                 </p>
               </div>
 

@@ -85,13 +85,9 @@ export function buildWhatsAppQuoteMessage(params: {
   ];
 
   if (items.length > 0) {
-    lines.push('*Itens Selecionados (Embalagem Fechada):*');
+    lines.push('*Itens Selecionados:*');
     items.forEach((item) => {
-      lines.push(
-        `▪ [${item.product.sku}] ${item.product.name} (${getProductPackaging(
-          item.product
-        )})`
-      );
+      lines.push(`▪ [${item.product.sku}] ${item.product.name}`);
     });
     lines.push(
       '',
@@ -103,13 +99,13 @@ export function buildWhatsAppQuoteMessage(params: {
     lines.push(
       '*Solicitação:*',
       inquirySubject ||
-        'Solicito a quantidade por embalagem e os valores de atacado para atendimento com CNPJ.'
+        'Solicito os valores de atacado e condições comerciais para atendimento com CNPJ.'
     );
   }
 
   lines.push(
     '',
-    'Solicito a quantidade por embalagem, os valores de atacado e as condições comerciais pela PRAGH LOPES Distribuidora.'
+    'Solicito os valores de atacado e as condições comerciais pela PRAGH LOPES Distribuidora.'
   );
 
   return lines.join('\n');

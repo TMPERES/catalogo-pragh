@@ -1,10 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CartItem, CoastalCity } from '../types';
-import {
-  formatCnpjMask,
-  formatWhatsAppDisplay,
-  getProductPackaging,
-} from './format';
+import { formatCnpjMask, formatWhatsAppDisplay } from './format';
 import { ProductIllustration } from '../components/ProductIllustration';
 
 export interface GenerateQuoteImageParams {
@@ -398,7 +394,7 @@ export async function generateQuoteImageBlob(
     const tagBoxW = 215;
     const infoMaxW = contentW - (infoX - padX) - tagBoxW - 24;
 
-    const skuText = `SKU ${item.product.sku} · ${getProductPackaging(item.product)}`;
+    const skuText = `SKU ${item.product.sku}`;
     ctx.font = `700 13px ${fontMono}`;
     const skuPillW = Math.min(infoMaxW, ctx.measureText(skuText).width + 20);
     drawRoundedRect(ctx, infoX, rowY + 18, skuPillW, 26, 6);

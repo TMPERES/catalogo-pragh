@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Minus, Package, Plus, ShoppingCart } from 'lucide-react';
+import { Minus, Plus, ShoppingCart } from 'lucide-react';
 import { Product } from '../types';
-import { getProductBadge, getProductPackaging } from '../utils/format';
+import { getProductBadge } from '../utils/format';
 import { ProductMedia } from './ProductMedia';
 
 interface ProductCardProps {
@@ -112,13 +112,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
         </button>
 
-        {/* Closed Packaging Highlight + Quantity Input */}
-        <div className="px-3.5 pb-3 space-y-2.5">
-          <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5 text-xs font-bold text-[#0B193C]">
-            <Package className="w-4 h-4 text-[#0099D6] shrink-0" />
-            <span>{getProductPackaging(product)}</span>
-          </div>
-
+        {/* Quantity Input */}
+        <div className="px-3.5 pb-3 pt-1">
           {/* Quantity Selector (Typeable Units) */}
           <div className="bg-[#F1F5F9] border border-slate-200 rounded-md p-2 flex items-center justify-between gap-2">
             <label
