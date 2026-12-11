@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  FileDown,
   FolderTree,
   Image as ImageIcon,
   LogOut,
@@ -18,6 +19,7 @@ import {
   Product,
   Seller,
 } from '../../types';
+import { openPrintableCatalogPdf } from '../../utils/catalogPdfGenerator';
 import { AdminProductsTab } from './AdminProductsTab';
 import { AdminCategoriesTab } from './AdminCategoriesTab';
 import { AdminBannersTab } from './AdminBannersTab';
@@ -123,6 +125,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openPrintableCatalogPdf(catalogState)}
+              title="Gerar Catálogo Visual em PDF com todas as categorias e produtos ativos"
+              className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+            >
+              <FileDown className="w-4 h-4 shrink-0" />
+              <span className="hidden md:inline">Gerar Catálogo PDF</span>
+              <span className="md:hidden">PDF</span>
+            </button>
             <button
               type="button"
               onClick={onBackToStore}

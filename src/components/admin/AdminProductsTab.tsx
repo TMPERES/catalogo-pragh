@@ -950,7 +950,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       )}
                     </button>
 
-                    {filteredCategoryTree.map(({ root, children, forceExpand }) => {
+{filteredCategoryTree.map((item) => {
+  const { root, children } = item;
+  const forceExpand = 'forceExpand' in item ? Boolean(item.forceExpand) : false;
                       const hasChildren = children.length > 0;
                       const isRootSelected = deptFilter === root.id;
                       const hasSelectedChild = children.some(
