@@ -83,6 +83,28 @@ function normalizeKey(text: string): string {
     .toUpperCase();
 }
 
+function hasHighlightDecoration(label: string): boolean {
+  return /^\.:\s*.+\s*:\.$/.test(label.trim());
+}
+
+function stripHighlightDecoration(label: string): string {
+  return label
+    .trim()
+    .replace(/^\.:\s*/, '')
+    .replace(/\s*:\.$/, '')
+    .trim();
+}
+
+function toggleHighlightDecoration(label: string): string {
+  const trimmed = label.trim().toUpperCase();
+  if (!trimmed) return '';
+  if (hasHighlightDecoration(trimmed)) {
+    return stripHighlightDecoration(trimmed);
+  }
+  const core = stripHighlightDecoration(trimmed);
+  return core ? `.: ${core} :.` : '';
+}
+
 function buildSlug(label: string, existingIds: Set<string>): string {
   const base = label
     .normalize('NFD')
@@ -154,6 +176,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
   onSaveProducts,
 }) => {
   const [newLabel, setNewLabel] = useState('');
+  const [newIsHighlighted, setNewIsHighlighted] = useState(false);
   const [newShortLabel, setNewShortLabel] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newParentId, setNewParentId] = useState<string>('');
@@ -231,6 +254,32 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     [childrenByParent]
   );
 
+  // Alterna o estilo .: NOME :. diretamente em qualquer categoria com 1 clique
+  const handleQuickToggleHighlightStyle = (deptId: string) => {
+    const target = departments.find((d) => d.id === deptId);
+    if (!target || target.id === 'all') return;
+
+    const nextLabel = toggleHighlightDecoration(target.label);
+    const isNowHighlighted = hasHighlightDecoration(nextLabel);
+
+    onSaveDepartments(
+      departments.map((d) =>
+        d.id === deptId
+          ? {
+              ...d,
+              label: nextLabel,
+            }
+          : d
+      )
+    );
+
+    showFeedback(
+      isNowHighlighted
+        ? `Estilo destaque ativado: ${nextLabel}`
+        : `Estilo destaque removido: ${nextLabel}`
+    );
+  };
+
   // Ordenar categorias e subcategorias de A-Z mantendo Promoções, Natal e Novidades no topo
   const handleSortAlphabetically = () => {
     const compareAlpha = (a: Department, b: Department) =>
@@ -242,12 +291,10 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     const isRoot = (d: Department) =>
       !d.parentId || !validIds.has(d.parentId) || d.parentId === d.id;
 
-    // Preserva exatamente a posição dos itens fixos do topo (all, promocoes, natal, novidades)
     const pinnedRoots = departments.filter(
       (d) => isRoot(d) && PINNED_TOP_IDS.has(d.id)
     );
 
-    // Ordena todas as outras categorias principais de A a Z
     const regularRoots = departments
       .filter((d) => isRoot(d) && !PINNED_TOP_IDS.has(d.id))
       .sort(compareAlpha);
@@ -602,6 +649,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
   const handleQuickAddSubcategory = (parentDept: Department) => {
     setNewParentId(parentDept.id);
     setNewLabel('');
+    setNewIsHighlighted(false);
     setNewShortLabel('');
     setNewDescription(`Subcategoria de ${parentDept.shortLabel || parentDept.label}`);
     setExpandedParents((prev) => ({ ...prev, [parentDept.id]: true }));
@@ -611,11 +659,14 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanLabel = newLabel.trim().toUpperCase();
-    if (!cleanLabel) return;
+    const coreUpper = stripHighlightDecoration(newLabel).toUpperCase();
+    if (!coreUpper) return;
+
+    const finalLabel =
+      newIsHighlighted && !newParentId ? `.: ${coreUpper} :.` : coreUpper;
 
     const existingIds = new Set(departments.map((d) => d.id));
-    const uniqueId = buildSlug(cleanLabel, existingIds);
+    const uniqueId = buildSlug(coreUpper, existingIds);
 
     const parentObj = newParentId
       ? departments.find((d) => d.id === newParentId)
@@ -623,8 +674,8 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
     const created: Department = {
       id: uniqueId,
-      label: cleanLabel,
-      shortLabel: newShortLabel.trim() || formatShortLabel(cleanLabel),
+      label: finalLabel,
+      shortLabel: newShortLabel.trim() || formatShortLabel(coreUpper),
       description:
         newDescription.trim() ||
         (parentObj
@@ -638,6 +689,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       setExpandedParents((prev) => ({ ...prev, [parentObj.id]: true }));
     }
     setNewLabel('');
+    setNewIsHighlighted(false);
     setNewShortLabel('');
     setNewDescription('');
     setNewParentId('');
@@ -728,6 +780,8 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       );
     });
   }, [products, editingId, productSearch, productFilterMode, departments]);
+
+  const editIsHighlighted = hasHighlightDecoration(editLabel);
 
   return (
     <div className="space-y-5">
@@ -890,7 +944,10 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
             </label>
             <select
               value={newParentId}
-              onChange={(e) => setNewParentId(e.target.value)}
+              onChange={(e) => {
+                setNewParentId(e.target.value);
+                if (e.target.value) setNewIsHighlighted(false);
+              }}
               className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
             >
               <option value="">Nenhuma (Categoria Principal)</option>
@@ -903,20 +960,50 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Nome da Categoria / Subcategoria *
-            </label>
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Nome da Categoria / Sub *
+              </label>
+              {!newParentId && (
+                <button
+                  type="button"
+                  onClick={() => setNewIsHighlighted((prev) => !prev)}
+                  title="Aplicar estilo especial .: NOME :."
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border transition-colors cursor-pointer ${
+                    newIsHighlighted
+                      ? 'bg-[#0B193C] border-[#0B193C] text-[#FACC15]'
+                      : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                  }`}
+                >
+                  {newIsHighlighted ? '.: ATIVO :.' : '.: Destaque :.'}
+                </button>
+              )}
+            </div>
             <input
               ref={createInputRef}
               type="text"
               required
               value={newLabel}
-              onChange={(e) => setNewLabel(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setNewLabel(val);
+                if (hasHighlightDecoration(val)) {
+                  setNewIsHighlighted(true);
+                }
+              }}
               placeholder={
-                newParentId ? 'Ex: VASSOURAS ou RODOS E PÁS' : 'Ex: .: BLACK FRIDAY :.'
+                newParentId ? 'Ex: VASSOURAS ou RODOS E PÁS' : 'Ex: BLACK FRIDAY ou VERÃO'
               }
               className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
             />
+            {newIsHighlighted && !newParentId && newLabel.trim() && (
+              <p className="text-[11px] font-bold text-[#162A63] mt-1">
+                Será exibido como:{' '}
+                <span className="text-[#0099D6]">
+                  .: {stripHighlightDecoration(newLabel).toUpperCase()} :.
+                </span>
+              </p>
+            )}
           </div>
 
           <div>
@@ -1016,7 +1103,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       {/* Toolbar de Organização: Ordenar A-Z + Expandir / Recolher Subcategorias */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <p className="text-xs text-slate-500">
-          Organize a ordem do menu da vitrine ou clique em uma categoria para abrir suas subcategorias.
+          Use o botão <strong className="text-[#162A63]">.: Destaque :.</strong> em qualquer categoria para aplicar ou remover o formato especial no menu.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1072,6 +1159,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
             deletableSubcats.length > 0 &&
             deletableSubcats.every((c) => selectedDeptSet.has(c.id));
           const isSelected = selectedDeptSet.has(dept.id);
+          const isHighlightedStyle = hasHighlightDecoration(dept.label);
           const rawIdx = departments.findIndex((d) => d.id === dept.id);
 
           return (
@@ -1082,6 +1170,8 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                   ? 'bg-rose-50/70 border-l-4 border-l-rose-500'
                   : isSubcategory
                   ? 'bg-slate-50/80 sm:pl-10 border-l-4 border-l-[#0099D6]'
+                  : isHighlightedStyle
+                  ? 'bg-amber-50/35'
                   : hasSubcategories && isExpanded
                   ? 'bg-sky-50/25'
                   : ''
@@ -1111,9 +1201,29 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Título no Menu (Desktop)
-                      </label>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label className="block text-[11px] font-bold text-slate-600">
+                          Título no Menu (Desktop)
+                        </label>
+                        {dept.id !== 'all' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditLabel((prev) =>
+                                toggleHighlightDecoration(prev)
+                              )
+                            }
+                            title="Alternar estilo .: NOME :."
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border transition-colors cursor-pointer ${
+                              editIsHighlighted
+                                ? 'bg-[#0B193C] border-[#0B193C] text-[#FACC15]'
+                                : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                            }`}
+                          >
+                            {editIsHighlighted ? '.: ATIVO :.' : '.: Destaque :.'}
+                          </button>
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={editLabel}
@@ -1194,7 +1304,13 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                         {isSubcategory && (
                           <CornerDownRight className="w-4 h-4 text-[#0099D6] shrink-0" />
                         )}
-                        <span className="font-display text-sm font-bold text-[#162A63] group-hover:text-[#0099D6] transition-colors">
+                        <span
+                          className={`font-display text-sm font-bold transition-colors ${
+                            isHighlightedStyle
+                              ? 'text-[#0B193C] bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded'
+                              : 'text-[#162A63] group-hover:text-[#0099D6]'
+                          }`}
+                        >
                           {dept.label}
                         </span>
                         <span className="font-mono-tabular text-[11px] text-slate-500">
@@ -1226,6 +1342,31 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-center">
+                  {/* Botão rápido para aplicar/remover o estilo .: NOME :. */}
+                  {dept.id !== 'all' && !isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickToggleHighlightStyle(dept.id)}
+                      title={
+                        isHighlightedStyle
+                          ? 'Remover estilo destaque .: NOME :.'
+                          : 'Colocar no estilo destaque .: NOME :.'
+                      }
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        isHighlightedStyle
+                          ? 'bg-[#0B193C] border-[#0B193C] text-[#FACC15] hover:bg-[#162A63]'
+                          : 'border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      <Sparkles
+                        className={`w-3.5 h-3.5 ${
+                          isHighlightedStyle ? 'text-[#FACC15]' : 'text-amber-600'
+                        }`}
+                      />
+                      <span>{isHighlightedStyle ? '.: Ativo :.' : '.: Destaque :.'}</span>
+                    </button>
+                  )}
+
                   {!isSubcategory &&
                     deletableSubcats.length > 0 &&
                     !isEditing && (
