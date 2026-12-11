@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Camera,
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -18,6 +19,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -112,7 +114,6 @@ function parseBatchCategoriesText(rawText: string): ParsedBatchItem[] {
   for (const rawLine of lines) {
     if (!rawLine.trim()) continue;
 
-    // Detecta subcategoria por indentação (2+ espaços ou tab) ou prefixo ">", "-", "•", "↳"
     const hasIndent = /^(?: {2,}|\t)/.test(rawLine);
     const trimmed = rawLine.trim();
     const hasSubPrefix = /^(?:>|↳|-|\*|•)\s*/.test(trimmed);
@@ -158,8 +159,12 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
   const [isBatchOpen, setIsBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState('');
 
-  // Controle de categorias pai expandidas (retraídas por padrão para facilitar navegação)
+  // Controle de categorias pai expandidas (retraídas por padrão)
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+
+  // Seleção em lote para exclusão de subcategorias/categorias
+  const [selectedDeptIds, setSelectedDeptIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState('');
@@ -179,16 +184,14 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
-    window.setTimeout(() => setFeedback(''), 3000);
+    window.setTimeout(() => setFeedback(''), 3200);
   };
 
-  // Categorias que podem ser "Pai" (todas as categorias raiz, exceto "all")
   const parentCandidates = useMemo(
     () => departments.filter((d) => d.id !== 'all' && !d.parentId),
     [departments]
   );
 
-  // Mapa de subcategorias por ID da categoria pai
   const childrenByParent = useMemo(() => {
     const map: Record<string, Department[]> = {};
     departments.forEach((dept) => {
@@ -200,7 +203,6 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     return map;
   }, [departments]);
 
-  // Lista organizada hierarquicamente: Pai seguido de suas Subcategorias apenas quando expandido
   const organizedDepartments = useMemo(() => {
     const validIds = new Set(departments.map((d) => d.id));
     const roots = departments.filter(
@@ -226,6 +228,122 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     [childrenByParent]
   );
 
+  const selectedDeptSet = useMemo(
+    () => new Set(selectedDeptIds),
+    [selectedDeptIds]
+  );
+
+  const toggleSelectDept = (deptId: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedDeptIds((prev) =>
+      prev.includes(deptId)
+        ? prev.filter((id) => id !== deptId)
+        : [...prev, deptId]
+    );
+  };
+
+  const handleToggleSelectAllChildrenOfParent = (parentId: string) => {
+    setConfirmBulkDelete(false);
+    const deletableChildren = (childrenByParent[parentId] || []).filter(
+      (c) => !c.isSystem
+    );
+    if (deletableChildren.length === 0) return;
+
+    const allChecked = deletableChildren.every((c) =>
+      selectedDeptSet.has(c.id)
+    );
+
+    if (allChecked) {
+      const childIds = new Set(deletableChildren.map((c) => c.id));
+      setSelectedDeptIds((prev) => prev.filter((id) => !childIds.has(id)));
+    } else {
+      const merged = new Set(selectedDeptIds);
+      deletableChildren.forEach((c) => merged.add(c.id));
+      setSelectedDeptIds(Array.from(merged));
+    }
+  };
+
+  const handleBulkDeleteDepartments = () => {
+    if (selectedDeptIds.length === 0) return;
+    if (!confirmBulkDelete) {
+      setConfirmBulkDelete(true);
+      return;
+    }
+
+    const idsToDelete = new Set(selectedDeptIds);
+    const deletedMap = new Map<string, Department>();
+    departments.forEach((d) => {
+      if (idsToDelete.has(d.id) && !d.isSystem) {
+        deletedMap.set(d.id, d);
+      }
+    });
+
+    if (deletedMap.size === 0) {
+      setSelectedDeptIds([]);
+      setConfirmBulkDelete(false);
+      return;
+    }
+
+    // Reatribui produtos das subcategorias excluídas para a categoria pai (evita perda de produtos)
+    const fallbackRootId =
+      departments.find(
+        (d) =>
+          !idsToDelete.has(d.id) &&
+          !d.parentId &&
+          d.id !== 'all' &&
+          d.id !== 'novidades' &&
+          d.id !== 'promocoes' &&
+          d.id !== 'natal'
+      )?.id || 'utilidades-gerais';
+
+    let movedProductsCount = 0;
+    const updatedProducts = products.map((prod) => {
+      const deletedDept = deletedMap.get(prod.department);
+      if (!deletedDept) return prod;
+
+      movedProductsCount += 1;
+      const targetParent =
+        deletedDept.parentId && !idsToDelete.has(deletedDept.parentId)
+          ? deletedDept.parentId
+          : fallbackRootId;
+
+      return {
+        ...prod,
+        department: targetParent,
+      };
+    });
+
+    if (movedProductsCount > 0) {
+      onSaveProducts(updatedProducts);
+    }
+
+    const nextDepts = departments
+      .filter((d) => !deletedMap.has(d.id))
+      .map((d) =>
+        d.parentId && deletedMap.has(d.parentId)
+          ? { ...d, parentId: undefined }
+          : d
+      );
+
+    onSaveDepartments(nextDepts);
+    const removedCount = deletedMap.size;
+    setSelectedDeptIds([]);
+    setConfirmBulkDelete(false);
+    if (editingId && deletedMap.has(editingId)) {
+      setEditingId(null);
+    }
+
+    showFeedback(
+      movedProductsCount > 0
+        ? `${removedCount} ${
+            removedCount === 1 ? 'item excluído' : 'itens excluídos'
+          } (${movedProductsCount} produtos movidos para a categoria pai)`
+        : `${removedCount} ${
+            removedCount === 1 ? 'item excluído' : 'itens excluídos'
+          } em lote!`
+    );
+  };
+
   const toggleParentExpand = (parentId: string) => {
     setExpandedParents((prev) => ({
       ...prev,
@@ -245,7 +363,6 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     setExpandedParents({});
   };
 
-  // Prévia em tempo real do bloco colado em lote
   const batchPreview = useMemo(() => {
     const items = parseBatchCategoriesText(batchText);
     const existingRootKeys = new Set(
@@ -547,10 +664,19 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       setConfirmDeleteId(id);
       return;
     }
+    const targetDept = departments.find((d) => d.id === id);
+    if (targetDept?.parentId) {
+      const updatedProducts = products.map((p) =>
+        p.department === id ? { ...p, department: targetDept.parentId! } : p
+      );
+      onSaveProducts(updatedProducts);
+    }
+
     const nextDepts = departments
       .filter((d) => d.id !== id)
       .map((d) => (d.parentId === id ? { ...d, parentId: undefined } : d));
     onSaveDepartments(nextDepts);
+    setSelectedDeptIds((prev) => prev.filter((item) => item !== id));
     setConfirmDeleteId(null);
     showFeedback('Categoria removida');
   };
@@ -809,11 +935,56 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         </div>
       </form>
 
+      {/* Barra Flutuante de Exclusão em Lote de Subcategorias / Categorias */}
+      {selectedDeptIds.length > 0 && (
+        <div className="sticky top-2 z-30 bg-[#0B193C] text-white border border-rose-400/70 rounded-xl p-3.5 sm:px-5 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="px-2.5 py-1 rounded-md bg-rose-600 text-white font-mono-tabular text-xs font-extrabold">
+              {selectedDeptIds.length}{' '}
+              {selectedDeptIds.length === 1 ? 'selecionada' : 'selecionadas'}
+            </span>
+            <span className="text-xs sm:text-sm font-semibold text-sky-100">
+              Pronto para excluir em lote (produtos vinculados voltam para a categoria pai).
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDeptIds([]);
+                setConfirmBulkDelete(false);
+              }}
+              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+            >
+              Desmarcar Tudo
+            </button>
+
+            <button
+              type="button"
+              onClick={handleBulkDeleteDepartments}
+              className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                confirmBulkDelete
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white ring-2 ring-white'
+                  : 'bg-rose-500 hover:bg-rose-600 text-white'
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>
+                {confirmBulkDelete
+                  ? `Confirmar Exclusão (${selectedDeptIds.length})`
+                  : `Excluir Selecionadas (${selectedDeptIds.length})`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Toolbar Expandir / Recolher Subcategorias */}
       {parentsWithChildrenCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <p className="text-xs text-slate-500">
-            Toque sobre uma categoria principal com subcategorias para expandir ou recolher.
+            Toque sobre uma categoria principal para abrir suas subcategorias ou marque as caixas para excluir em lote.
           </p>
           <div className="flex items-center gap-2">
             <button
@@ -846,17 +1017,24 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
             : undefined;
           const isSubcategory = Boolean(parentDept);
           const subcats = !isSubcategory ? childrenByParent[dept.id] || [] : [];
+          const deletableSubcats = subcats.filter((c) => !c.isSystem);
           const hasSubcategories = subcats.length > 0;
           const isExpanded =
             Boolean(expandedParents[dept.id]) ||
             subcats.some((c) => c.id === editingId);
+          const allChildrenSelected =
+            deletableSubcats.length > 0 &&
+            deletableSubcats.every((c) => selectedDeptSet.has(c.id));
+          const isSelected = selectedDeptSet.has(dept.id);
           const rawIdx = departments.findIndex((d) => d.id === dept.id);
 
           return (
             <div
               key={dept.id}
               className={`p-3.5 sm:px-5 space-y-3 transition-colors ${
-                isSubcategory
+                isSelected
+                  ? 'bg-rose-50/70 border-l-4 border-l-rose-500'
+                  : isSubcategory
                   ? 'bg-slate-50/80 sm:pl-10 border-l-4 border-l-[#0099D6]'
                   : hasSubcategories && isExpanded
                   ? 'bg-sky-50/25'
@@ -921,75 +1099,121 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div
-                    role={hasSubcategories ? 'button' : undefined}
-                    tabIndex={hasSubcategories ? 0 : undefined}
-                    aria-expanded={hasSubcategories ? isExpanded : undefined}
-                    onClick={
-                      hasSubcategories
-                        ? () => toggleParentExpand(dept.id)
-                        : undefined
-                    }
-                    onKeyDown={
-                      hasSubcategories
-                        ? (e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              toggleParentExpand(dept.id);
+                  <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                    {/* Checkbox para seleção em lote (disponível para qualquer item não-sistema) */}
+                    {!dept.isSystem && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectDept(dept.id)}
+                        aria-label={`Selecionar ${dept.label} para ação em lote`}
+                        className="w-4 h-4 mt-1 sm:mt-0 accent-rose-600 rounded cursor-pointer shrink-0"
+                      />
+                    )}
+
+                    <div
+                      role={hasSubcategories ? 'button' : undefined}
+                      tabIndex={hasSubcategories ? 0 : undefined}
+                      aria-expanded={hasSubcategories ? isExpanded : undefined}
+                      onClick={
+                        hasSubcategories
+                          ? () => toggleParentExpand(dept.id)
+                          : undefined
+                      }
+                      onKeyDown={
+                        hasSubcategories
+                          ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleParentExpand(dept.id);
+                              }
                             }
-                          }
-                        : undefined
-                    }
-                    className={`min-w-0 flex-1 select-none ${
-                      hasSubcategories
-                        ? 'cursor-pointer group rounded-lg -m-1.5 p-1.5 hover:bg-slate-100/80 transition-colors'
-                        : ''
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      {hasSubcategories && (
-                        <span className="w-6 h-6 rounded-md bg-[#162A63]/10 text-[#162A63] group-hover:bg-[#0099D6] group-hover:text-white inline-flex items-center justify-center transition-colors shrink-0">
-                          {isExpanded ? (
-                            <ChevronDown className="w-4 h-4" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4" />
-                          )}
+                          : undefined
+                      }
+                      className={`min-w-0 flex-1 select-none ${
+                        hasSubcategories
+                          ? 'cursor-pointer group rounded-lg -m-1.5 p-1.5 hover:bg-slate-100/80 transition-colors'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        {hasSubcategories && (
+                          <span className="w-6 h-6 rounded-md bg-[#162A63]/10 text-[#162A63] group-hover:bg-[#0099D6] group-hover:text-white inline-flex items-center justify-center transition-colors shrink-0">
+                            {isExpanded ? (
+                              <ChevronDown className="w-4 h-4" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4" />
+                            )}
+                          </span>
+                        )}
+                        {isSubcategory && (
+                          <CornerDownRight className="w-4 h-4 text-[#0099D6] shrink-0" />
+                        )}
+                        <span className="font-display text-sm font-bold text-[#162A63] group-hover:text-[#0099D6] transition-colors">
+                          {dept.label}
                         </span>
-                      )}
-                      {isSubcategory && (
-                        <CornerDownRight className="w-4 h-4 text-[#0099D6] shrink-0" />
-                      )}
-                      <span className="font-display text-sm font-bold text-[#162A63] group-hover:text-[#0099D6] transition-colors">
-                        {dept.label}
-                      </span>
-                      <span className="font-mono-tabular text-[11px] text-slate-500">
-                        ({itemCount} {itemCount === 1 ? 'produto' : 'produtos'})
-                      </span>
-                      {hasSubcategories && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#162A63] bg-sky-100 border border-sky-200 px-2 py-0.5 rounded-full">
-                          {subcats.length}{' '}
-                          {subcats.length === 1 ? 'subcategoria' : 'subcategorias'} ·{' '}
-                          {isExpanded ? 'recolher' : 'abrir'}
+                        <span className="font-mono-tabular text-[11px] text-slate-500">
+                          ({itemCount} {itemCount === 1 ? 'produto' : 'produtos'})
                         </span>
-                      )}
-                      {parentDept && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
-                          Subcategoria de {parentDept.shortLabel}
-                        </span>
-                      )}
-                      {dept.isSystem && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#0099D6] bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
-                          Padrão do Sistema
-                        </span>
-                      )}
+                        {hasSubcategories && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#162A63] bg-sky-100 border border-sky-200 px-2 py-0.5 rounded-full">
+                            {subcats.length}{' '}
+                            {subcats.length === 1 ? 'subcategoria' : 'subcategorias'} ·{' '}
+                            {isExpanded ? 'recolher' : 'abrir'}
+                          </span>
+                        )}
+                        {parentDept && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                            Subcategoria de {parentDept.shortLabel}
+                          </span>
+                        )}
+                        {dept.isSystem && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#0099D6] bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
+                            Padrão do Sistema
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 truncate">
+                        Mobile: {dept.shortLabel} · {dept.description}
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5 truncate">
-                      Mobile: {dept.shortLabel} · {dept.description}
-                    </p>
                   </div>
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-center">
+                  {/* Atalho para selecionar/desmarcar todas as subcategorias desta categoria pai */}
+                  {!isSubcategory &&
+                    deletableSubcats.length > 0 &&
+                    !isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedParents((prev) => ({
+                            ...prev,
+                            [dept.id]: true,
+                          }));
+                          handleToggleSelectAllChildrenOfParent(dept.id);
+                        }}
+                        title="Selecionar todas as subcategorias deste grupo para excluir em lote"
+                        className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                          allChildrenSelected
+                            ? 'bg-rose-600 border-rose-600 text-white'
+                            : 'border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-100'
+                        }`}
+                      >
+                        {allChildrenSelected ? (
+                          <CheckSquare className="w-3.5 h-3.5" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {allChildrenSelected
+                            ? `Desmarcar subcategorias (${deletableSubcats.length})`
+                            : `Selecionar subcategorias (${deletableSubcats.length})`}
+                        </span>
+                      </button>
+                    )}
+
                   {!isSubcategory && dept.id !== 'all' && !isEditing && (
                     <button
                       type="button"
