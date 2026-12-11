@@ -12,6 +12,17 @@ interface SidebarProps {
   onOpenInquiry: () => void;
 }
 
+const PINNED_TOP_IDS = new Set(['all', 'promocoes', 'natal', 'novidades']);
+
+export function isHighlightedDepartment(dept: Department): boolean {
+  return (
+    dept.id === 'novidades' ||
+    dept.id === 'promocoes' ||
+    dept.id === 'natal' ||
+    /^\.:\s*.+\s*:\.$/.test(dept.label.trim())
+  );
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
   departments,
   activeDepartment,
@@ -26,22 +37,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobileDrawer();
   };
 
-  // Separa categorias principais das subcategorias vinculadas via parentId
+  // Separa categorias principais das subcategorias e garante que todo .: DESTAQUE :. fique no topo
   const { rootDepartments, childrenMap } = useMemo(() => {
     const validIds = new Set(departments.map((d) => d.id));
     const map: Record<DepartmentId, Department[]> = {};
-    const roots: Department[] = [];
+    const allRoots: Department[] = [];
 
     departments.forEach((dept) => {
       if (dept.parentId && validIds.has(dept.parentId) && dept.parentId !== dept.id) {
         if (!map[dept.parentId]) map[dept.parentId] = [];
         map[dept.parentId].push(dept);
       } else {
-        roots.push(dept);
+        allRoots.push(dept);
       }
     });
 
-    return { rootDepartments: roots, childrenMap: map };
+    const firstAll = allRoots.filter((d) => d.id === 'all');
+    const highlightedRoots = allRoots.filter(
+      (d) =>
+        d.id !== 'all' &&
+        (PINNED_TOP_IDS.has(d.id) || isHighlightedDepartment(d))
+    );
+    const regularRoots = allRoots.filter(
+      (d) =>
+        d.id !== 'all' &&
+        !PINNED_TOP_IDS.has(d.id) &&
+        !isHighlightedDepartment(d)
+    );
+
+    return {
+      rootDepartments: [...firstAll, ...highlightedRoots, ...regularRoots],
+      childrenMap: map,
+    };
   }, [departments]);
 
   const renderDepartmentList = (isDrawer: boolean) => (
@@ -77,10 +104,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           const isActive = activeDepartment === dept.id;
           const hasActiveSub = subcats.some((s) => s.id === activeDepartment);
           const isExpanded = isActive || hasActiveSub;
-          const isHighlight =
-            dept.id === 'novidades' ||
-            dept.id === 'promocoes' ||
-            dept.id === 'natal';
+          const isHighlight = isHighlightedDepartment(dept);
           const count = productCounts[dept.id] ?? 0;
 
           return (

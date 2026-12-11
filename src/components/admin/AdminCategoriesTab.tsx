@@ -113,11 +113,6 @@ function isTopHighlightedDept(dept: Department): boolean {
   );
 }
 
-/**
- * Reorganiza a árvore mantendo "all" primeiro, seguida por todas as categorias
- * em destaque (Promoções, Natal, Novidades e qualquer .: NOME :.) no topo,
- * e depois as categorias comuns.
- */
 function organizeTopHighlights(
   list: Department[],
   options?: { sortRegularAlpha?: boolean; sortChildrenAlpha?: boolean }
@@ -240,14 +235,10 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
   const [newDescription, setNewDescription] = useState('');
   const [newParentId, setNewParentId] = useState<string>('');
 
-  // Estado do cadastro em lote
   const [isBatchOpen, setIsBatchOpen] = useState(false);
   const [batchText, setBatchText] = useState('');
 
-  // Controle de categorias pai expandidas (retraídas por padrão)
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
-
-  // Seleção em lote para exclusão de subcategorias/categorias
   const [selectedDeptIds, setSelectedDeptIds] = useState<string[]>([]);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
@@ -313,7 +304,6 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     [childrenByParent]
   );
 
-  // Alterna o estilo .: NOME :. e move automaticamente para o topo (ou devolve para A-Z)
   const handleQuickToggleHighlightStyle = (deptId: string) => {
     const target = departments.find((d) => d.id === deptId);
     if (!target || target.id === 'all') return;
@@ -342,7 +332,6 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     );
   };
 
-  // Ordenar categorias e subcategorias de A-Z mantendo todos os destaques no topo
   const handleSortAlphabetically = () => {
     const sortedList = organizeTopHighlights(departments, {
       sortRegularAlpha: true,
@@ -854,4 +843,816 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       {/* Batch Import Categories & Subcategories Panel */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="p-4 sm:px-5 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#0B193C] to-[#162A63] text-white">
-          <div className="flex items-center gap-
+          <div className="flex items-center gap-2.5">
+            <ListPlus className="w-5 h-5 text-[#FACC15] shrink-0" />
+            <div>
+              <h2 className="font-display text-sm font-bold uppercase tracking-wide">
+                Cadastro em Lote de Categorias & Subcategorias
+              </h2>
+              <p className="text-xs text-sky-200">
+                Cole sua lista completa de uma vez ou importe as 28 categorias padrão com 1 clique
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsBatchOpen((prev) => !prev)}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#0099D6] hover:bg-[#0284C7] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Layers className="w-4 h-4" />
+            <span>{isBatchOpen ? 'Fechar Cadastro em Lote' : 'Abrir Cadastro em Lote'}</span>
+          </button>
+        </div>
+
+        {isBatchOpen && (
+          <div className="p-4 sm:p-5 space-y-4 bg-slate-50/70">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-white p-3 rounded-lg border border-slate-200">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                <strong>Regra simples:</strong> Digite cada <strong>Categoria Principal</strong> em uma linha. Para criar <strong>Subcategorias</strong> dentro dela, coloque <code className="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[#162A63] font-bold">&gt;</code> ou 2 espaços antes do nome logo abaixo da categoria pai. Categorias já existentes não são duplicadas.
+              </p>
+              <button
+                type="button"
+                onClick={() => setBatchText(PRESET_DEPARTMENTS_LIST)}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>Carregar Lista das 28 Categorias</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Cole ou digite as categorias e subcategorias:
+                </label>
+                <textarea
+                  rows={11}
+                  value={batchText}
+                  onChange={(e) => setBatchText(e.target.value)}
+                  placeholder={`Exemplo:\nAUTOMOTIVOS\n  > Aromatizantes\n  > Limpeza Automotiva\nBRINQUEDOS E JOGOS\n  > Carrinhos\n  > Bonecas\nUD - ART. LIMPEZA\n  > Vassouras\n  > Rodos e Pás`}
+                  className="w-full p-3 text-xs font-mono leading-relaxed rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                />
+              </div>
+
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-bold text-slate-700">
+                    Prévia da Importação
+                  </span>
+                  {batchPreview.items.length > 0 && (
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      <strong className="text-emerald-700">+{batchPreview.newRoots}</strong> categorias ·{' '}
+                      <strong className="text-[#0099D6]">+{batchPreview.newSubs}</strong> subcategorias
+                      {batchPreview.skipped > 0 && ` · ${batchPreview.skipped} já existem`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 min-h-[210px] max-h-[250px] overflow-y-auto rounded-lg border border-slate-200 bg-white p-3 space-y-1">
+                  {batchPreview.items.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-12">
+                      A prévia aparecerá aqui assim que você colar ou carregar uma lista à esquerda.
+                    </p>
+                  ) : (
+                    batchPreview.items.map((item, idx) => (
+                      <div
+                        key={`${item.label}-${idx}`}
+                        className={`text-xs flex items-center gap-1.5 py-0.5 ${
+                          item.isSub
+                            ? 'pl-5 text-[#0099D6] font-semibold'
+                            : 'text-[#162A63] font-bold'
+                        }`}
+                      >
+                        {item.isSub && <CornerDownRight className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{item.label}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              {batchText.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setBatchText('')}
+                  className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-600 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                >
+                  Limpar Texto
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={batchPreview.newRoots + batchPreview.newSubs === 0}
+                onClick={handleImportBatch}
+                className="min-h-[42px] px-5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-45 text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Check className="w-4 h-4" />
+                <span>
+                  Importar{' '}
+                  {batchPreview.newRoots + batchPreview.newSubs > 0
+                    ? `(${batchPreview.newRoots + batchPreview.newSubs} novos)`
+                    : 'Estrutura'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Create Single Category or Subcategory Form */}
+      <form
+        onSubmit={handleCreate}
+        className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 className="font-display text-sm font-bold text-[#162A63] uppercase">
+              Criar Nova Categoria ou Subcategoria Individual
+            </h2>
+            <p className="text-xs text-slate-500">
+              Ative <strong>.: Destaque :.</strong> para criar a categoria já fixada no topo junto com Promoções, Natal e Novidades.
+            </p>
+          </div>
+          {feedback && (
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">
+              <Check className="w-3.5 h-3.5" />
+              {feedback}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Categoria Pai (Opcional)
+            </label>
+            <select
+              value={newParentId}
+              onChange={(e) => {
+                setNewParentId(e.target.value);
+                if (e.target.value) setNewIsHighlighted(false);
+              }}
+              className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+            >
+              <option value="">Nenhuma (Categoria Principal)</option>
+              {parentCandidates.map((parent) => (
+                <option key={parent.id} value={parent.id}>
+                  ↳ Dentro de: {parent.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Nome da Categoria / Sub *
+              </label>
+              {!newParentId && (
+                <button
+                  type="button"
+                  onClick={() => setNewIsHighlighted((prev) => !prev)}
+                  title="Aplicar estilo especial .: NOME :. e fixar no topo"
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border transition-colors cursor-pointer ${
+                    newIsHighlighted
+                      ? 'bg-[#0B193C] border-[#0B193C] text-[#FACC15]'
+                      : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                  }`}
+                >
+                  {newIsHighlighted ? '.: TOPO ATIVO :.' : '.: Destaque :.'}
+                </button>
+              )}
+            </div>
+            <input
+              ref={createInputRef}
+              type="text"
+              required
+              value={newLabel}
+              onChange={(e) => {
+                const val = e.target.value;
+                setNewLabel(val);
+                if (hasHighlightDecoration(val)) {
+                  setNewIsHighlighted(true);
+                }
+              }}
+              placeholder={
+                newParentId ? 'Ex: VASSOURAS ou RODOS E PÁS' : 'Ex: BLACK FRIDAY ou VERÃO'
+              }
+              className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+            />
+            {newIsHighlighted && !newParentId && newLabel.trim() && (
+              <p className="text-[11px] font-bold text-[#162A63] mt-1">
+                Irá para o topo como:{' '}
+                <span className="text-[#0099D6]">
+                  .: {stripHighlightDecoration(newLabel).toUpperCase()} :.
+                </span>
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Rótulo Curto (Mobile)
+            </label>
+            <input
+              type="text"
+              value={newShortLabel}
+              onChange={(e) => setNewShortLabel(e.target.value)}
+              placeholder="Ex: Vassouras"
+              className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Descrição Curta
+            </label>
+            <input
+              type="text"
+              value={newDescription}
+              onChange={(e) => setNewDescription(e.target.value)}
+              placeholder="Subtítulo exibido na vitrine"
+              className="w-full min-h-[42px] px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2">
+          {newParentId && (
+            <button
+              type="button"
+              onClick={() => setNewParentId('')}
+              className="min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 text-slate-600 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+            >
+              Limpar Categoria Pai
+            </button>
+          )}
+          <button
+            type="submit"
+            className="min-h-[42px] px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>
+              {newParentId ? 'Adicionar Subcategoria' : 'Adicionar Categoria'}
+            </span>
+          </button>
+        </div>
+      </form>
+
+      {/* Barra Flutuante de Exclusão em Lote de Subcategorias / Categorias */}
+      {selectedDeptIds.length > 0 && (
+        <div className="sticky top-2 z-30 bg-[#0B193C] text-white border border-rose-400/70 rounded-xl p-3.5 sm:px-5 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="px-2.5 py-1 rounded-md bg-rose-600 text-white font-mono-tabular text-xs font-extrabold">
+              {selectedDeptIds.length}{' '}
+              {selectedDeptIds.length === 1 ? 'selecionada' : 'selecionadas'}
+            </span>
+            <span className="text-xs sm:text-sm font-semibold text-sky-100">
+              Pronto para excluir em lote (produtos vinculados voltam para a categoria pai).
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDeptIds([]);
+                setConfirmBulkDelete(false);
+              }}
+              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
+            >
+              Desmarcar Tudo
+            </button>
+
+            <button
+              type="button"
+              onClick={handleBulkDeleteDepartments}
+              className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                confirmBulkDelete
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white ring-2 ring-white'
+                  : 'bg-rose-500 hover:bg-rose-600 text-white'
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>
+                {confirmBulkDelete
+                  ? `Confirmar Exclusão (${selectedDeptIds.length})`
+                  : `Excluir Selecionadas (${selectedDeptIds.length})`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Toolbar de Organização: Ordenar A-Z + Expandir / Recolher Subcategorias */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <p className="text-xs text-slate-500">
+          Ao clicar em <strong className="text-[#162A63]">.: Destaque :.</strong>, a categoria sobe automaticamente para o topo junto com Promoções, Natal e Novidades.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSortAlphabetically}
+            title="Ordenar todas as categorias e subcategorias de A a Z, mantendo os destaques fixos no topo"
+            className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#162A63] hover:bg-[#0B193C] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+          >
+            <ArrowDownAZ className="w-4 h-4 text-[#FACC15]" />
+            <span>Ordenar A–Z</span>
+          </button>
+
+          {parentsWithChildrenCount > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleExpandAll}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[#162A63] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ChevronsUpDown className="w-3.5 h-3.5 text-[#0099D6]" />
+                <span>Expandir Todas</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ChevronsDownUp className="w-3.5 h-3.5 text-slate-500" />
+                <span>Recolher Todas</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Categories & Subcategories Collapsible Tree List */}
+      <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
+        {organizedDepartments.map((dept) => {
+          const itemCount = products.filter((p) => isProductInCategory(p, dept.id)).length;
+          const isEditing = editingId === dept.id;
+          const parentDept = dept.parentId
+            ? departments.find((d) => d.id === dept.parentId)
+            : undefined;
+          const isSubcategory = Boolean(parentDept);
+          const subcats = !isSubcategory ? childrenByParent[dept.id] || [] : [];
+          const deletableSubcats = subcats.filter((c) => !c.isSystem);
+          const hasSubcategories = subcats.length > 0;
+          const isExpanded =
+            Boolean(expandedParents[dept.id]) ||
+            subcats.some((c) => c.id === editingId);
+          const allChildrenSelected =
+            deletableSubcats.length > 0 &&
+            deletableSubcats.every((c) => selectedDeptSet.has(c.id));
+          const isSelected = selectedDeptSet.has(dept.id);
+          const isHighlightedStyle = hasHighlightDecoration(dept.label);
+          const rawIdx = departments.findIndex((d) => d.id === dept.id);
+
+          return (
+            <div
+              key={dept.id}
+              className={`p-3.5 sm:px-5 space-y-3 transition-colors ${
+                isSelected
+                  ? 'bg-rose-50/70 border-l-4 border-l-rose-500'
+                  : isSubcategory
+                  ? 'bg-slate-50/80 sm:pl-10 border-l-4 border-l-[#0099D6]'
+                  : isHighlightedStyle
+                  ? 'bg-amber-50/35'
+                  : hasSubcategories && isExpanded
+                  ? 'bg-sky-50/25'
+                  : ''
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {isEditing ? (
+                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Categoria Pai
+                      </label>
+                      <select
+                        value={editParentId}
+                        disabled={Boolean(dept.isSystem)}
+                        onChange={(e) => setEditParentId(e.target.value)}
+                        className="w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white disabled:bg-slate-100"
+                      >
+                        <option value="">Nenhuma (Principal)</option>
+                        {parentCandidates
+                          .filter((p) => p.id !== dept.id)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              ↳ {p.label}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label className="block text-[11px] font-bold text-slate-600">
+                          Título no Menu (Desktop)
+                        </label>
+                        {dept.id !== 'all' && !editParentId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditLabel((prev) =>
+                                toggleHighlightDecoration(prev)
+                              )
+                            }
+                            title="Alternar estilo .: NOME :. e posição no topo"
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border transition-colors cursor-pointer ${
+                              editIsHighlighted
+                                ? 'bg-[#0B193C] border-[#0B193C] text-[#FACC15]'
+                                : 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                            }`}
+                          >
+                            {editIsHighlighted ? '.: TOPO ATIVO :.' : '.: Destaque :.'}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={editLabel}
+                        onChange={(e) => setEditLabel(e.target.value)}
+                        className="w-full min-h-[40px] px-3 py-1.5 text-sm font-bold rounded-lg border border-[#0099D6]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Rótulo Curto (Mobile)
+                      </label>
+                      <input
+                        type="text"
+                        value={editShortLabel}
+                        onChange={(e) => setEditShortLabel(e.target.value)}
+                        className="w-full min-h-[40px] px-3 py-1.5 text-sm rounded-lg border border-slate-300"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Descrição da Vitrine
+                      </label>
+                      <input
+                        type="text"
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        className="w-full min-h-[40px] px-3 py-1.5 text-sm rounded-lg border border-slate-300"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                    {!dept.isSystem && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectDept(dept.id)}
+                        aria-label={`Selecionar ${dept.label} para ação em lote`}
+                        className="w-4 h-4 mt-1 sm:mt-0 accent-rose-600 rounded cursor-pointer shrink-0"
+                      />
+                    )}
+
+                    <div
+                      role={hasSubcategories ? 'button' : undefined}
+                      tabIndex={hasSubcategories ? 0 : undefined}
+                      aria-expanded={hasSubcategories ? isExpanded : undefined}
+                      onClick={
+                        hasSubcategories
+                          ? () => toggleParentExpand(dept.id)
+                          : undefined
+                      }
+                      onKeyDown={
+                        hasSubcategories
+                          ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleParentExpand(dept.id);
+                              }
+                            }
+                          : undefined
+                      }
+                      className={`min-w-0 flex-1 select-none ${
+                        hasSubcategories
+                          ? 'cursor-pointer group rounded-lg -m-1.5 p-1.5 hover:bg-slate-100/80 transition-colors'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        {hasSubcategories && (
+                          <span className="w-6 h-6 rounded-md bg-[#162A63]/10 text-[#162A63] group-hover:bg-[#0099D6] group-hover:text-white inline-flex items-center justify-center transition-colors shrink-0">
+                            {isExpanded ? (
+                              <ChevronDown className="w-4 h-4" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4" />
+                            )}
+                          </span>
+                        )}
+                        {isSubcategory && (
+                          <CornerDownRight className="w-4 h-4 text-[#0099D6] shrink-0" />
+                        )}
+                        <span
+                          className={`font-display text-sm font-bold transition-colors ${
+                            isHighlightedStyle
+                              ? 'text-[#0B193C] bg-amber-100/90 border border-amber-300 px-2 py-0.5 rounded'
+                              : 'text-[#162A63] group-hover:text-[#0099D6]'
+                          }`}
+                        >
+                          {dept.label}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-slate-500">
+                          ({itemCount} {itemCount === 1 ? 'produto' : 'produtos'})
+                        </span>
+                        {hasSubcategories && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#162A63] bg-sky-100 border border-sky-200 px-2 py-0.5 rounded-full">
+                            {subcats.length}{' '}
+                            {subcats.length === 1 ? 'subcategoria' : 'subcategorias'} ·{' '}
+                            {isExpanded ? 'recolher' : 'abrir'}
+                          </span>
+                        )}
+                        {parentDept && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                            Subcategoria de {parentDept.shortLabel}
+                          </span>
+                        )}
+                        {dept.isSystem && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#0099D6] bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
+                            Padrão do Sistema
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 truncate">
+                        Mobile: {dept.shortLabel} · {dept.description}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0 self-end sm:self-center">
+                  {dept.id !== 'all' && !isSubcategory && !isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickToggleHighlightStyle(dept.id)}
+                      title={
+                        isHighlightedStyle
+                          ? 'Remover destaque do topo e voltar para a lista normal'
+                          : 'Destacar com .: NOME :. e levar automaticamente ao topo'
+                      }
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        isHighlightedStyle
+                          ? 'bg-[#0B193C] border-[#0B193C] text-[#FACC15] hover:bg-[#162A63]'
+                          : 'border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      <Sparkles
+                        className={`w-3.5 h-3.5 ${
+                          isHighlightedStyle ? 'text-[#FACC15]' : 'text-amber-600'
+                        }`}
+                      />
+                      <span>{isHighlightedStyle ? '.: No Topo :.' : '.: Destaque :.'}</span>
+                    </button>
+                  )}
+
+                  {!isSubcategory &&
+                    deletableSubcats.length > 0 &&
+                    !isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedParents((prev) => ({
+                            ...prev,
+                            [dept.id]: true,
+                          }));
+                          handleToggleSelectAllChildrenOfParent(dept.id);
+                        }}
+                        title="Selecionar todas as subcategorias deste grupo para excluir em lote"
+                        className={`min-h-[38px] px-2.5 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                          allChildrenSelected
+                            ? 'bg-rose-600 border-rose-600 text-white'
+                            : 'border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-100'
+                        }`}
+                      >
+                        {allChildrenSelected ? (
+                          <CheckSquare className="w-3.5 h-3.5" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {allChildrenSelected
+                            ? `Desmarcar subcategorias (${deletableSubcats.length})`
+                            : `Selecionar subcategorias (${deletableSubcats.length})`}
+                        </span>
+                      </button>
+                    )}
+
+                  {!isSubcategory && dept.id !== 'all' && !isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAddSubcategory(dept)}
+                      title={`Criar subcategoria dentro de ${dept.label}`}
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                      <span>+ Subcategoria</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleMove(dept.id, -1)}
+                    disabled={rawIdx <= 0}
+                    aria-label="Mover para cima"
+                    className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMove(dept.id, 1)}
+                    disabled={rawIdx >= departments.length - 1}
+                    aria-label="Mover para baixo"
+                    className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
+
+                  {isEditing ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => saveEdit(dept.id)}
+                        className="min-h-[38px] px-3 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>Salvar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        aria-label="Fechar edição"
+                        className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => startEdit(dept)}
+                      aria-label={`Editar ${dept.label}`}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 text-[#162A63] hover:bg-sky-50 hover:border-[#0099D6] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Editar & Produtos</span>
+                    </button>
+                  )}
+
+                  {!dept.isSystem && !isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(dept.id)}
+                      className={`px-2.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        confirmDeleteId === dept.id
+                          ? 'bg-rose-600 border-rose-600 text-white'
+                          : 'border-slate-200 text-rose-600 hover:bg-rose-50'
+                      }`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      {confirmDeleteId === dept.id && <span>Confirmar</span>}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isEditing && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div>
+                      <h3 className="font-display text-xs font-bold text-[#162A63] uppercase flex items-center gap-1.5">
+                        <Package className="w-4 h-4 text-[#0099D6]" />
+                        <span>
+                          Produtos exibidos em {dept.label} ({itemCount} selecionados)
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Marque ou desmarque para vincular os produtos a esta categoria/subcategoria ou clique em "Trocar Foto".
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {dept.id !== 'all' && (
+                        <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => setProductFilterMode('all')}
+                            className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                              productFilterMode === 'all'
+                                ? 'bg-[#162A63] text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Todos ({products.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setProductFilterMode('selected')}
+                            className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                              productFilterMode === 'selected'
+                                ? 'bg-[#162A63] text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Na Categoria ({itemCount})
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="relative min-w-[200px]">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={productSearch}
+                          onChange={(e) => setProductSearch(e.target.value)}
+                          placeholder="Buscar por nome ou SKU..."
+                          className="w-full min-h-[34px] pl-8 pr-2.5 py-1 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#0099D6]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="max-h-[360px] overflow-y-auto pr-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {filteredProductsForEdit.map((prod) => {
+                      const checked = isProductInCategory(prod, dept.id);
+                      const isUploadingThis = uploadingProductId === prod.id;
+
+                      return (
+                        <div
+                          key={prod.id}
+                          className={`flex items-center gap-2.5 p-2 rounded-lg border transition-colors ${
+                            checked
+                              ? 'bg-white border-[#0099D6] shadow-2xs'
+                              : 'bg-white/70 border-slate-200 opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          {dept.id !== 'all' && (
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleProductInCategory(prod.id, dept.id)}
+                              className="w-4 h-4 accent-[#10B981] rounded cursor-pointer shrink-0"
+                            />
+                          )}
+
+                          <div className="w-12 h-12 rounded-md border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center">
+                            <img
+                              src={prod.imageUrl}
+                              alt={prod.name}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-slate-800 truncate" title={prod.name}>
+                              {prod.name}
+                            </p>
+                            <p className="font-mono-tabular text-[10px] text-slate-500 truncate">
+                              SKU: {prod.sku}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={isUploadingThis}
+                              onClick={() => triggerPhotoReplace(prod.id)}
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#0099D6] hover:text-[#162A63] disabled:opacity-50 cursor-pointer"
+                            >
+                              {isUploadingThis ? (
+                                <>
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                  <span>Enviando...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Camera className="w-3 h-3" />
+                                  <span>Trocar Foto</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {filteredProductsForEdit.length === 0 && (
+                      <div className="col-span-full py-6 text-center text-xs text-slate-500">
+                        Nenhum produto encontrado para o filtro atual.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
