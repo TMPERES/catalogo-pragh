@@ -146,32 +146,6 @@ function renderProductCardHtml(product: Product): string {
     </article>
   `;
 }
-      </div>
-      <div class="product-body">
-        <div class="product-meta-row">
-          <span class="product-sku">SKU: ${escapeHtml(product.sku)}</span>
-          <span class="product-pkg">${escapeHtml(product.packageType)} Fechada</span>
-        </div>
-        <h3 class="product-name">${escapeHtml(product.name)}</h3>
-        ${
-          product.brand
-            ? `<p class="product-brand">Marca: <strong>${escapeHtml(product.brand)}</strong></p>`
-            : ''
-        }
-        ${
-          product.specs
-            ? `<p class="product-specs">${escapeHtml(product.specs)}</p>`
-            : ''
-        }
-        ${
-          product.dimensions
-            ? `<p class="product-dim">Medidas: ${escapeHtml(product.dimensions)}</p>`
-            : ''
-        }
-      </div>
-    </article>
-  `;
-}
 
 export function openPrintableCatalogPdf(catalogState: CatalogState): void {
   const groups = buildOrderedGroups(
@@ -593,12 +567,6 @@ export function openPrintableCatalogPdf(catalogState: CatalogState): void {
     .product-brand {
       font-size: 8.5px;
       color: #475569;
-    }
-
-    .product-specs {
-      font-size: 8.5px;
-      color: #475569;
-      line-height: 1.25;
     }
 
     .product-dim {
