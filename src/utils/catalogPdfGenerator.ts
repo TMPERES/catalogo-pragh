@@ -129,7 +129,6 @@ function renderProductCardHtml(product: Product): string {
       <div class="product-body">
         <div class="product-meta-row">
           <span class="product-sku">SKU: ${escapeHtml(product.sku)}</span>
-          <span class="product-pkg">${escapeHtml(product.packageType)} Fechada</span>
         </div>
         <h3 class="product-name">${escapeHtml(product.name)}</h3>
         ${
@@ -545,17 +544,6 @@ export function openPrintableCatalogPdf(catalogState: CatalogState): void {
       border-radius: 3px;
     }
 
-    .product-pkg {
-      font-size: 8.5px;
-      font-weight: 700;
-      color: #065f46;
-      background: #ecfdf5;
-      border: 1px solid #a7f3d0;
-      padding: 1px 4px;
-      border-radius: 3px;
-      white-space: nowrap;
-    }
-
     .product-name {
       font-size: 10px;
       font-weight: 700;
@@ -649,7 +637,7 @@ export function openPrintableCatalogPdf(catalogState: CatalogState): void {
     }
 
     <footer class="catalog-footer">
-      <strong>PRAGH LOPES Distribuidora Atacadista</strong> • Venda exclusiva em caixas e fardos fechados para lojistas com CNPJ.
+      <strong>PRAGH LOPES Distribuidora Atacadista</strong> • Venda exclusiva para lojistas com CNPJ.
       Solicite sua tabela de preços atualizada pelo WhatsApp${
         whatsappFormatted ? `: ${escapeHtml(whatsappFormatted)}` : ''
       }.
