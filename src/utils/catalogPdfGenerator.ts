@@ -138,6 +138,27 @@ function renderProductCardHtml(product: Product): string {
             : ''
         }
         ${
+          product.dimensions
+            ? `<p class="product-dim">Medidas: ${escapeHtml(product.dimensions)}</p>`
+            : ''
+        }
+      </div>
+    </article>
+  `;
+}
+      </div>
+      <div class="product-body">
+        <div class="product-meta-row">
+          <span class="product-sku">SKU: ${escapeHtml(product.sku)}</span>
+          <span class="product-pkg">${escapeHtml(product.packageType)} Fechada</span>
+        </div>
+        <h3 class="product-name">${escapeHtml(product.name)}</h3>
+        ${
+          product.brand
+            ? `<p class="product-brand">Marca: <strong>${escapeHtml(product.brand)}</strong></p>`
+            : ''
+        }
+        ${
           product.specs
             ? `<p class="product-specs">${escapeHtml(product.specs)}</p>`
             : ''
