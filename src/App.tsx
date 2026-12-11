@@ -16,7 +16,7 @@ import {
 import { catalogService } from './services/catalogService';
 import { getProductBadge, normalizeSellerCode } from './utils/format';
 import { Header } from './components/Header';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, isHighlightedDepartment } from './components/Sidebar';
 import { HeroBannerCarousel } from './components/HeroBannerCarousel';
 import { ProductCard } from './components/ProductCard';
 import { ProductModal } from './components/ProductModal';
@@ -167,10 +167,20 @@ export default function App() {
     return map;
   }, [catalogState.departments]);
 
-  const rootDepartments = useMemo(
-    () => catalogState.departments.filter((d) => !d.parentId),
-    [catalogState.departments]
-  );
+  const rootDepartments = useMemo(() => {
+    const validIds = new Set(catalogState.departments.map((d) => d.id));
+    const roots = catalogState.departments.filter(
+      (d) => !d.parentId || !validIds.has(d.parentId) || d.parentId === d.id
+    );
+    const allRoot = roots.filter((d) => d.id === 'all');
+    const highlighted = roots.filter(
+      (d) => d.id !== 'all' && isHighlightedDepartment(d)
+    );
+    const regular = roots.filter(
+      (d) => d.id !== 'all' && !isHighlightedDepartment(d)
+    );
+    return [...allRoot, ...highlighted, ...regular];
+  }, [catalogState.departments]);
 
   const productCounts = useMemo(() => {
     const counts: Record<DepartmentId, number> = {};
@@ -451,6 +461,7 @@ export default function App() {
             const isActive =
               activeDepartment === dept.id ||
               parentOfCurrentDept?.id === dept.id;
+            const isHighlight = isHighlightedDepartment(dept);
             return (
               <button
                 key={dept.id}
@@ -461,6 +472,8 @@ export default function App() {
                 className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#0099D6] text-white shadow-xs'
+                    : isHighlight
+                    ? 'bg-[#162A63] text-[#FACC15] border border-[#FACC15]/40 hover:bg-[#1E3A8A]'
                     : 'bg-[#162A63] text-slate-200 hover:bg-[#1E3A8A] hover:text-white'
                 }`}
               >
