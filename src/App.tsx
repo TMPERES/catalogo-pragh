@@ -494,7 +494,6 @@ export default function App() {
           productCounts={productCounts}
           isMobileDrawerOpen={isMobileDrawerOpen}
           onCloseMobileDrawer={() => setIsMobileDrawerOpen(false)}
-          onOpenInquiry={openGeneralInquiry}
         />
 
         {/* Right Catalog Content Area */}

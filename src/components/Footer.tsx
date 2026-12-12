@@ -58,9 +58,9 @@ export const Footer: React.FC<FooterProps> = ({
             </div>
           </div>
           <p className="text-xs leading-relaxed text-slate-300 max-w-sm">
-            Fornecimento institucional em caixas e fardos fechados para bazares,
-            lojas de utilidades, supermercados, ferragens e comércios da Baixada
-            Santista e Litoral Paulista.
+            Fornecimento institucional para bazares, lojas de utilidades,
+            supermercados, ferragens e comércios da Baixada Santista e Litoral
+            Paulista.
           </p>
         </div>
 

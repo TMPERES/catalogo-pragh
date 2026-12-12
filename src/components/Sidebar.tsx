@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ChevronDown, ChevronRight, CornerDownRight, Layers, MessageCircle, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, CornerDownRight, Layers, X } from 'lucide-react';
 import { Department, DepartmentId } from '../types';
 
 interface SidebarProps {
@@ -9,7 +9,6 @@ interface SidebarProps {
   productCounts: Record<DepartmentId, number>;
   isMobileDrawerOpen: boolean;
   onCloseMobileDrawer: () => void;
-  onOpenInquiry: () => void;
 }
 
 const PINNED_TOP_IDS = new Set(['all', 'promocoes', 'natal', 'novidades']);
@@ -30,7 +29,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   productCounts,
   isMobileDrawerOpen,
   onCloseMobileDrawer,
-  onOpenInquiry,
 }) => {
   const handleSelect = (id: DepartmentId) => {
     onSelectDepartment(id);
@@ -194,28 +192,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
       </nav>
-
-      {/* Institutional Wholesale Footer Info inside Sidebar */}
-      <div className="p-4 bg-[#07112B] border-t border-white/10 text-xs text-slate-300 space-y-2.5">
-        <p className="font-bold text-[#FACC15] uppercase text-[11px] tracking-wide">
-          Atendimento Lojistas e CNPJ
-        </p>
-        <p className="text-[11px] text-slate-300 leading-relaxed">
-          Venda exclusiva no atacado em caixas e fardos fechados. Consulte
-          valores mediante identificação da loja e CNPJ.
-        </p>
-        <button
-          type="button"
-          onClick={() => {
-            onCloseMobileDrawer();
-            onOpenInquiry();
-          }}
-          className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <MessageCircle className="w-4 h-4 shrink-0" />
-          <span>Consultar Preços</span>
-        </button>
-      </div>
     </div>
   );
 
