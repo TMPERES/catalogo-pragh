@@ -57,6 +57,7 @@ export default function App() {
   const [activeDepartment, setActiveDepartment] = useState<DepartmentId>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('default');
+  const [showAllCatalogOnHome, setShowAllCatalogOnHome] = useState<boolean>(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isInquiryOpen, setIsInquiryOpen] = useState(false);
@@ -209,6 +210,9 @@ export default function App() {
     return counts;
   }, [catalogState.departments, visibleProducts, subdepartmentsByParent]);
 
+  const isHomeAltoGiroOnly =
+    activeDepartment === 'all' && !searchQuery.trim() && !showAllCatalogOnHome;
+
   const filteredProducts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     const activeChildIds = (subdepartmentsByParent[activeDepartment] || []).map(
@@ -216,6 +220,10 @@ export default function App() {
     );
 
     const list = visibleProducts.filter((product) => {
+      if (isHomeAltoGiroOnly) {
+        return getProductBadge(product) === 'ALTO GIRO';
+      }
+
       let matchesDept = true;
       if (activeDepartment === 'novidades') {
         matchesDept =
@@ -253,7 +261,14 @@ export default function App() {
     }
 
     return sorted;
-  }, [visibleProducts, activeDepartment, searchQuery, sortBy, subdepartmentsByParent]);
+  }, [
+    visibleProducts,
+    activeDepartment,
+    searchQuery,
+    sortBy,
+    subdepartmentsByParent,
+    isHomeAltoGiroOnly,
+  ]);
 
   const currentDepartmentObj = useMemo(
     () =>
@@ -317,12 +332,18 @@ export default function App() {
 
   const handleSelectDepartment = (id: DepartmentId) => {
     setActiveDepartment(id);
+    if (id === 'all') {
+      setShowAllCatalogOnHome(false);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleBannerSelectCategory = (categoryId: string) => {
     const exists = catalogState.departments.some((d) => d.id === categoryId);
     setActiveDepartment(exists ? categoryId : 'all');
+    if (!exists || categoryId === 'all') {
+      setShowAllCatalogOnHome(true);
+    }
     setSearchQuery('');
     window.setTimeout(() => {
       catalogGridRef.current?.scrollIntoView({
@@ -395,6 +416,7 @@ export default function App() {
   const handleCatalogReplaced = (nextState: CatalogState) => {
     setCatalogState(nextState);
     setActiveDepartment('all');
+    setShowAllCatalogOnHome(false);
   };
 
   // Render Admin Route (/admin)
@@ -521,6 +543,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setActiveDepartment('all');
+                  setShowAllCatalogOnHome(false);
                   setSearchQuery('');
                 }}
                 className="inline-flex items-center gap-1 text-[#162A63] hover:text-[#0099D6] transition-colors cursor-pointer shrink-0"
@@ -544,7 +567,7 @@ export default function App() {
 
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span className="text-[#0B193C] font-bold uppercase truncate">
-                {currentDepartmentObj.label}
+                {isHomeAltoGiroOnly ? 'DESTAQUES ALTO GIRO' : currentDepartmentObj.label}
               </span>
             </nav>
 
@@ -576,12 +599,29 @@ export default function App() {
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
               <div>
                 <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#162A63] uppercase tracking-tight">
-                  {currentDepartmentObj.label}
+                  {isHomeAltoGiroOnly
+                    ? 'PRODUTOS ALTO GIRO'
+                    : currentDepartmentObj.label}
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                  {currentDepartmentObj.description}
+                  {isHomeAltoGiroOnly
+                    ? 'Seleção dos itens de maior giro e saída rápida para revenda no atacado.'
+                    : currentDepartmentObj.description}
                 </p>
               </div>
+
+              {activeDepartment === 'all' && !searchQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCatalogOnHome((prev) => !prev)}
+                  className="text-xs font-bold text-[#0099D6] hover:text-[#162A63] hover:underline cursor-pointer self-start sm:self-auto"
+                >
+                  {isHomeAltoGiroOnly
+                    ? `Ver catálogo completo (${visibleProducts.length} itens)`
+                    : 'Mostrar apenas Alto Giro'}
+                </button>
+              )}
+
               {searchQuery.trim() && (
                 <div className="flex items-center gap-2 text-xs text-slate-600">
                   <span>
@@ -648,16 +688,20 @@ export default function App() {
               <div className="py-16 px-4 text-center border border-dashed border-slate-300 rounded-xl bg-slate-50/60 space-y-3">
                 <SearchX className="w-10 h-10 mx-auto text-slate-400" />
                 <p className="font-display text-base font-bold text-[#162A63]">
-                  Nenhum produto encontrado para este filtro
+                  {isHomeAltoGiroOnly
+                    ? 'Nenhum produto marcado com o selo Alto Giro no momento'
+                    : 'Nenhum produto encontrado para este filtro'}
                 </p>
                 <p className="text-sm text-slate-500 max-w-md mx-auto">
-                  Tente buscar por outro termo, código SKU ou retorne para o
-                  catálogo completo.
+                  {isHomeAltoGiroOnly
+                    ? 'Marque produtos com o selo ALTO GIRO no painel administrativo ou navegue pelas categorias ao lado.'
+                    : 'Tente buscar por outro termo, código SKU ou retorne para o catálogo completo.'}
                 </p>
                 <button
                   type="button"
                   onClick={() => {
                     setActiveDepartment('all');
+                    setShowAllCatalogOnHome(true);
                     setSearchQuery('');
                   }}
                   className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#162A63] hover:bg-[#0B193C] text-white text-sm font-semibold transition-colors cursor-pointer"
